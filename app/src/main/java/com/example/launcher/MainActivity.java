@@ -22,8 +22,10 @@ import android.os.Looper;
 import android.os.Process;
 import android.provider.Settings;
 import android.text.Editable;
-import android.text.TextUtils;
+import android.text.Spannable;
+import android.text.SpannableString;
 import android.text.TextWatcher;
+import android.text.style.ForegroundColorSpan;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
@@ -31,7 +33,6 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.widget.EditText;
 import android.widget.FrameLayout;
-import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -40,17 +41,28 @@ import java.text.SimpleDateFormat;
 import java.util.*;
 
 public class MainActivity extends Activity {
-    private static final int[] ACC = {0xFF5FD39A, 0xFFF2B84B, 0xFF6AA8FF, 0xFFFF8FB1, 0xFFB79CFF,
-            0xFFFF7A5C, 0xFF4FD1D9, 0xFFC6E377, 0xFFFF5C6C};
-    private static final String[] THEME_NAMES = {"Черный", "Графит", "Серый", "Белый", "Полночь", "Кофе"};
-    private static final int[] THEME_BG = {0xFF000000, 0xFF1B1D21, 0xFF2B2D31, 0xFFFAFAF8, 0xFF0B1020, 0xFF1E1713};
-    private static final int[] THEME_CARD = {0xFF141416, 0xFF262A30, 0xFF373A40, 0xFFFFFFFF, 0xFF161D33, 0xFF2A211B};
-    private static final int[] THEME_FG = {0xFFFFFFFF, 0xFFEDEFF2, 0xFFF0F0F2, 0xFF1A1A1A, 0xFFE6ECFF, 0xFFF3E9DD};
-    private static final String[] CLOCK_NAMES = {"Цифры", "Римские", "Словами", "Двоичные", "Полосы"};
+    private static final String[] THEME_NAMES = {"Классика", "Material 3", "Liquid glass", "Неон", "Бумага", "Терминал"};
+    private static final int[] THEME_BG = {0xFF000000, 0xFF141218, 0xFF14102A, 0xFF05010D, 0xFFF4EEDF, 0xFF000000};
+    private static final int[] THEME_CARD = {0xFF141416, 0xFF211F26, 0x26FFFFFF, 0xFF120A22, 0xFFFFFBF2, 0xFF0A1A0A};
+    private static final int[] THEME_FG = {0xFFFFFFFF, 0xFFE6E0E9, 0xFFFFFFFF, 0xFFE8E6FF, 0xFF2B2418, 0xFF39FF14};
+    private static final int[] THEME_RAD = {22, 28, 28, 14, 6, 0};
+    private static final int[] THEME_STROKE = {0, 0, 0x55FFFFFF, 0xFF00E5FF, 0, 0xFF39FF14};
+    private static final String[] CLOCK_NAMES = {"Тонкие", "Жирные", "Римские", "Словами", "Двоичные", "Полосы", "Крупные", "Моно"};
     private static final String[] SIZE_NAMES = {"Мелкий", "Средний", "Крупный"};
     private static final float[] SCALE = {0.85f, 1f, 1.2f};
+    private static final int[] PAUSE_SEC = {0, 3, 5, 10, 15, 30};
+    private static final String[] QUOTES = {
+            "Мы то, что делаем постоянно. Совершенство — это привычка.",
+            "Путь в тысячу ли начинается с первого шага.",
+            "Капля камень точит не силой, а частым падением.",
+            "Сначала мы создаём привычки, потом привычки создают нас.",
+            "Не то беда, что мало времени, а то, что мы много его теряем.",
+            "Лучшее время посадить дерево было двадцать лет назад. Следующее — сейчас.",
+            "Делай что должно, и будь что будет.",
+            "Всё великое начинается с малого."};
     private static final String SEP = "|§|";
     private static final int ITEM = 20;
+    private static final int FOCUS_LEN = 25 * 60;
     private static final String[] U = {"ноль", "один", "два", "три", "четыре", "пять", "шесть", "семь",
             "восемь", "девять", "десять", "одиннадцать", "двенадцать", "тринадцать", "четырнадцать",
             "пятнадцать", "шестнадцать", "семнадцать", "восемнадцать", "девятнадцать"};
@@ -61,33 +73,41 @@ public class MainActivity extends Activity {
     private final Map<String, ScrollView> screens = new HashMap<>();
     private final Handler handler = new Handler(Looper.getMainLooper());
     private FrameLayout root;
-    private LinearLayout homeB, pinnedB, drawerB, drawerList, shortRow, indexB, feedB, optB, favB, pauseV;
-    private TextView clock, date, drawerHint;
+    private LinearLayout homeB, pinnedB, drawerB, drawerList, indexB, feedB, optB, favB, pauseV;
+    private TextView clock, date, drawerHint, focusTv, focusBtn;
     private EditText search;
     private String screen = "home";
-    private boolean pickMode;
+    private boolean pickMode, focusRun;
+    private int focusSec = FOCUS_LEN;
     private float sc, x0, y0;
-    private int accent, BG, CARD, FG, MUTE, lastIdx = -1;
+    private int accent, BG, CARD, FG, MUTE, RAD, STROKE, theme, lastIdx = -1;
 
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
         prefs = getSharedPreferences("launcher", MODE_PRIVATE);
-        int t = prefs.getInt("theme", 0);
-        BG = THEME_BG[t];
-        CARD = THEME_CARD[t];
-        FG = THEME_FG[t];
+        theme = prefs.getInt("theme", 0);
+        BG = THEME_BG[theme];
+        CARD = THEME_CARD[theme];
+        FG = THEME_FG[theme];
+        RAD = THEME_RAD[theme];
+        STROKE = THEME_STROKE[theme];
         MUTE = (FG & 0x00FFFFFF) | 0x88000000;
         sc = SCALE[prefs.getInt("size", 1)];
-        accent = ACC[prefs.getInt("accent", 0)];
+        accent = prefs.getInt("accentC", 0xFF5FD39A);
         getWindow().setStatusBarColor(BG);
         getWindow().setNavigationBarColor(BG);
-        getWindow().getDecorView().setSystemUiVisibility(t == 3
-                ? (View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR) : 0);
+        int ui = theme == 4 ? (View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR) : 0;
+        if (prefs.getBoolean("hide_bar", false)) ui |= View.SYSTEM_UI_FLAG_FULLSCREEN;
+        getWindow().getDecorView().setSystemUiVisibility(ui);
         loadApps();
 
         root = new FrameLayout(this);
-        root.setBackgroundColor(BG);
+        if (theme == 2)
+            root.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                    new int[]{0xFF2A1B4D, 0xFF0D1B3A, 0xFF05070F}));
+        else
+            root.setBackgroundColor(BG);
         homeB = col();
         drawerB = col();
         feedB = col();
@@ -196,27 +216,49 @@ public class MainActivity extends Activity {
         int st = prefs.getInt("clock", 0);
         clock.setTextColor(FG);
         clock.setLineSpacing(0, 1f);
-        if (st == 1) {
-            clock.setTypeface(Typeface.create("sans-serif-black", Typeface.NORMAL));
-            clock.setTextSize(TypedValue.COMPLEX_UNIT_SP, 60 * sc);
-            clock.setText(roman(h) + ":" + roman(m));
-        } else if (st == 2) {
-            clock.setTypeface(Typeface.create("sans-serif-black", Typeface.NORMAL));
-            clock.setTextSize(TypedValue.COMPLEX_UNIT_SP, 30 * sc);
-            clock.setLineSpacing(0, 0.95f);
-            clock.setText(up(words(h)) + "\n" + up(m == 0 ? "ровно" : words(m)));
-        } else if (st == 3) {
-            clock.setTypeface(Typeface.MONOSPACE);
-            clock.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20 * sc);
-            clock.setText(bits(h, m));
-        } else if (st == 4) {
-            clock.setTypeface(Typeface.MONOSPACE);
-            clock.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13 * sc);
-            clock.setText("ЧАС  " + bar(h, 24, 16) + "\nМИН  " + bar(m, 60, 16));
-        } else {
-            clock.setTypeface(Typeface.create("sans-serif-thin", Typeface.NORMAL));
-            clock.setTextSize(TypedValue.COMPLEX_UNIT_SP, 84 * sc);
-            clock.setText(hh + ":" + mm);
+        clock.setGravity(Gravity.START);
+        switch (st) {
+            case 1:
+                clock.setTypeface(Typeface.create("sans-serif-black", Typeface.NORMAL));
+                clock.setTextSize(TypedValue.COMPLEX_UNIT_SP, 84 * sc);
+                clock.setText(hh + ":" + mm);
+                break;
+            case 2:
+                clock.setTypeface(Typeface.create("sans-serif-thin", Typeface.NORMAL));
+                clock.setTextSize(TypedValue.COMPLEX_UNIT_SP, 60 * sc);
+                clock.setText(roman(h) + ":" + roman(m));
+                break;
+            case 3:
+                clock.setTypeface(Typeface.create("sans-serif-black", Typeface.NORMAL));
+                clock.setTextSize(TypedValue.COMPLEX_UNIT_SP, 30 * sc);
+                clock.setLineSpacing(0, 0.95f);
+                clock.setText(up(words(h)) + "\n" + up(m == 0 ? "ровно" : words(m)));
+                break;
+            case 4:
+                clock.setTypeface(Typeface.MONOSPACE);
+                clock.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20 * sc);
+                clock.setText(bits(h, m));
+                break;
+            case 5:
+                clock.setTypeface(Typeface.MONOSPACE);
+                clock.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13 * sc);
+                clock.setText("ЧАС  " + bar(h, 24, 16) + "\nМИН  " + bar(m, 60, 16));
+                break;
+            case 6:
+                clock.setTypeface(Typeface.create("sans-serif-black", Typeface.NORMAL));
+                clock.setTextSize(TypedValue.COMPLEX_UNIT_SP, 110 * sc);
+                clock.setLineSpacing(0, 0.8f);
+                clock.setText(hh + "\n" + mm);
+                break;
+            case 7:
+                clock.setTypeface(Typeface.MONOSPACE);
+                clock.setTextSize(TypedValue.COMPLEX_UNIT_SP, 44 * sc);
+                clock.setText(hh + ":" + mm);
+                break;
+            default:
+                clock.setTypeface(Typeface.create("sans-serif-thin", Typeface.NORMAL));
+                clock.setTextSize(TypedValue.COMPLEX_UNIT_SP, 84 * sc);
+                clock.setText(hh + ":" + mm);
         }
         String d = ft("EEEE, d MMMM", now);
         date.setText(up(d.substring(0, 1)) + d.substring(1));
@@ -246,16 +288,13 @@ public class MainActivity extends Activity {
         search.setSingleLine(true);
         search.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16 * sc);
         search.setPadding(dp(22), dp(12), dp(22), dp(12));
-        search.setBackground(shape(CARD, dp(30)));
+        search.setBackground(shape(CARD, dp(RAD > 14 ? 30 : RAD)));
         drawerB.addView(search);
-
-        shortRow = new LinearLayout(this);
-        shortRow.setPadding(0, dp(18), 0, dp(6));
-        drawerB.addView(shortRow);
 
         drawerHint = row("", 13, MUTE);
         drawerB.addView(drawerHint);
         drawerList = vl();
+        drawerList.setPadding(0, dp(10), 0, 0);
         drawerB.addView(drawerList);
         search.addTextChangedListener(new TextWatcher() {
             public void beforeTextChanged(CharSequence s, int a, int c, int d) {}
@@ -289,44 +328,12 @@ public class MainActivity extends Activity {
         });
     }
 
-    private void refreshShortcuts() {
-        shortRow.removeAllViews();
-        int n = 0;
-        for (String pkg : list("pinned")) {
-            if (n >= 5 || labelOf(pkg) == null) continue;
-            n++;
-            LinearLayout col = vl();
-            col.setGravity(Gravity.CENTER_HORIZONTAL);
-            FrameLayout circle = new FrameLayout(this);
-            circle.setBackground(shape(CARD, dp(40)));
-            ImageView iv = new ImageView(this);
-            try {
-                iv.setImageDrawable(getPackageManager().getApplicationIcon(pkg));
-            } catch (Exception e) {
-                iv.setImageDrawable(null);
-            }
-            circle.addView(iv, new FrameLayout.LayoutParams(dp(36), dp(36), Gravity.CENTER));
-            col.addView(circle, new LinearLayout.LayoutParams(dp(60), dp(60)));
-            TextView lbl = row(up(labelOf(pkg)), 9, MUTE);
-            lbl.setSingleLine(true);
-            lbl.setEllipsize(TextUtils.TruncateAt.END);
-            lbl.setGravity(Gravity.CENTER);
-            lbl.setLetterSpacing(0.08f);
-            lbl.setPadding(0, dp(6), 0, 0);
-            col.addView(lbl, new LinearLayout.LayoutParams(-1, -2));
-            col.setOnClickListener(v -> launch(pkg));
-            col.setOnLongClickListener(v -> { menu(pkg); return true; });
-            shortRow.addView(col, new LinearLayout.LayoutParams(0, -2, 1f));
-        }
-    }
-
     private void fillDrawer(String q) {
         drawerList.removeAllViews();
         indexB.removeAllViews();
-        refreshShortcuts();
         drawerHint.setText(pickMode ? "Нажмите приложение, чтобы закрепить или убрать с главного экрана" : "");
         String lq = q.toLowerCase(Locale.ROOT), last = "";
-        List<String> pin = list("pinned"), slow = list("slow");
+        List<String> slow = list("slow");
         for (String[] a : apps) {
             if (!a[0].toLowerCase(Locale.ROOT).contains(lq)) continue;
             String l = letter(a[0]);
@@ -342,8 +349,7 @@ public class MainActivity extends Activity {
                 s.setTag(hd);
                 indexB.addView(s, new LinearLayout.LayoutParams(dp(20), dp(ITEM)));
             }
-            boolean isPinned = pin.contains(a[1]);
-            TextView t = row(a[0] + (slow.contains(a[1]) ? "  ◦" : ""), 20, isPinned ? accent : FG);
+            TextView t = row(a[0] + (slow.contains(a[1]) ? "  ◦" : ""), 20, FG);
             t.setPadding(0, dp(9), 0, dp(9));
             t.setOnClickListener(v -> {
                 if (pickMode) {
@@ -385,7 +391,7 @@ public class MainActivity extends Activity {
                 }).show();
     }
 
-    // ---------- пауза перед запуском ----------
+    // ---------- пауза перед запуском (настраиваемая) ----------
     private void buildOverlay() {
         pauseV = vl();
         pauseV.setGravity(Gravity.CENTER);
@@ -397,40 +403,71 @@ public class MainActivity extends Activity {
     }
 
     private void showPause(String pkg) {
+        int total = prefs.getInt("pause", 5);
         pauseV.removeAllViews();
         pauseV.setVisibility(View.VISIBLE);
-        TextView q = row("Открыть «" + labelOf(pkg) + "»?", 24, Color.WHITE);
-        q.setGravity(Gravity.CENTER);
-        TextView c = row("5", 64, accent);
-        c.setGravity(Gravity.CENTER);
-        TextView go = btn("Всё равно открыть", () -> {});
-        go.setGravity(Gravity.CENTER);
-        go.setAlpha(0.3f);
-        TextView no = btn("Передумал(а)", () -> pauseV.setVisibility(View.GONE));
-        no.setGravity(Gravity.CENTER);
-        no.setTextColor(accent);
-        pauseV.addView(q);
-        pauseV.addView(c);
+        TextView kicker = row("ПОДУМАЙТЕ", 12, accent);
+        kicker.setGravity(Gravity.CENTER);
+        kicker.setLetterSpacing(0.25f);
+        TextView name = row(labelOf(pkg), 22, Color.WHITE);
+        name.setGravity(Gravity.CENTER);
+        TextView count = row(String.valueOf(total), 96, accent);
+        count.setGravity(Gravity.CENTER);
+        count.setTypeface(Typeface.create("sans-serif-thin", Typeface.NORMAL));
+        View track = new View(this);
+        track.setBackground(shape(0x33FFFFFF, dp(3)));
+        LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(dp(220), dp(4));
+        tp.setMargins(0, dp(10), 0, dp(30));
+        View fill = new View(this);
+        fill.setBackground(shape(accent, dp(3)));
+        LinearLayout bar = vl();
+        LinearLayout barRow = new LinearLayout(this);
+        barRow.addView(fill, new LinearLayout.LayoutParams(0, dp(4), 0.001f));
+        barRow.addView(track, new LinearLayout.LayoutParams(0, dp(4), 0.999f));
+        barRow.setBackground(shape(0x33FFFFFF, dp(3)));
+        LinearLayout.LayoutParams brp = new LinearLayout.LayoutParams(dp(220), dp(4));
+        brp.setMargins(0, dp(10), 0, dp(30));
+        TextView go = pill("Открыть", accent, BG, () -> {});
+        go.setAlpha(0.25f);
+        TextView no = pill("Передумал(а)", 0x00000000, FG, () -> pauseV.setVisibility(View.GONE));
+        no.setBackground(shape2(0x00000000, dp(30), FG));
+        pauseV.addView(kicker);
+        pauseV.addView(name);
+        pauseV.addView(count);
+        pauseV.addView(barRow, brp);
         pauseV.addView(go);
-        pauseV.addView(no);
-        final int[] n = {5};
+        LinearLayout.LayoutParams np = new LinearLayout.LayoutParams(-2, -2);
+        np.setMargins(0, dp(14), 0, 0);
+        pauseV.addView(no, np);
+        final int[] left = {total};
+        final int[] steps = {total * 10};
         handler.postDelayed(new Runnable() {
+            int tick = 0;
             public void run() {
                 if (pauseV.getVisibility() != View.VISIBLE) return;
-                n[0]--;
-                if (n[0] > 0) {
-                    c.setText(String.valueOf(n[0]));
-                    handler.postDelayed(this, 1000);
+                tick++;
+                float f = Math.min(1f, tick / (float) (total * 10));
+                fill.getLayoutParams();
+                ((LinearLayout.LayoutParams) fill.getLayoutParams()).weight = Math.max(0.001f, f);
+                ((LinearLayout.LayoutParams) track.getLayoutParams()).weight = Math.max(0.001f, 1 - f);
+                fill.requestLayout();
+                track.requestLayout();
+                if (tick % 10 == 0) {
+                    left[0]--;
+                    count.setText(String.valueOf(Math.max(0, left[0])));
+                }
+                if (tick < total * 10) {
+                    handler.postDelayed(this, 100);
                 } else {
-                    c.setText("–");
+                    count.setText("0");
                     go.setAlpha(1f);
                     go.setOnClickListener(v -> { pauseV.setVisibility(View.GONE); start(pkg); });
                 }
             }
-        }, 1000);
+        }, 100);
     }
 
-    // ---------- лента (свайп вправо) ----------
+    // ---------- лента ----------
     private void refreshFeed() {
         feedB.removeAllViews();
         int h = Integer.parseInt(ft("HH", new Date()));
@@ -441,29 +478,137 @@ public class MainActivity extends Activity {
         TextView pill = row(up(ft("EEEE, d MMMM", new Date())), 11, MUTE);
         pill.setLetterSpacing(0.15f);
         pill.setPadding(dp(14), dp(8), dp(14), dp(8));
-        pill.setBackground(shape(CARD, dp(12)));
+        pill.setBackground(shape(CARD, dp(RAD > 12 ? 14 : 4)));
         LinearLayout.LayoutParams pp = new LinearLayout.LayoutParams(-2, -2);
         pp.setMargins(0, dp(8), 0, 0);
         feedB.addView(pill, pp);
-        listSection("Заметки", "t_notes", "Новая заметка");
+
+        if (on("w_focus")) focusSection();
+        if (on("w_water")) waterSection();
+        if (on("w_quote")) quoteSection();
+        if (on("w_tasks")) listSection("Задачи", "t_tasks", "Новая задача", true);
+        if (on("w_notes")) listSection("Заметки", "t_notes", "Новая заметка", false);
         if (on("w_screen")) screenSection();
     }
 
     private LinearLayout section(String title) {
         LinearLayout s = vl();
+        s.setBackground(shape(CARD, dp(RAD)));
+        s.setPadding(dp(18), dp(14), dp(18), dp(16));
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, -2);
-        p.setMargins(0, dp(30), 0, 0);
+        p.setMargins(0, dp(14), 0, 0);
         feedB.addView(s, p);
         s.addView(label(title));
         return s;
     }
 
-    private void listSection(String title, String key, String hint) {
+    private void focusSection() {
+        LinearLayout s = section("Фокус");
+        focusTv = row("", 56, FG);
+        focusTv.setTypeface(Typeface.create("sans-serif-thin", Typeface.NORMAL));
+        focusTv.setGravity(Gravity.CENTER);
+        s.addView(focusTv);
+        LinearLayout r = new LinearLayout(this);
+        r.setGravity(Gravity.CENTER);
+        focusBtn = pill(focusRun ? "Пауза" : "Старт", accent, BG, this::focusToggle);
+        r.addView(focusBtn);
+        TextView reset = pill("Сброс", 0x00000000, FG, () -> {
+            focusRun = false;
+            handler.removeCallbacks(focusTick);
+            focusSec = FOCUS_LEN;
+            updateFocus();
+        });
+        LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(-2, -2);
+        rp.setMargins(dp(10), 0, 0, 0);
+        r.addView(reset, rp);
+        s.addView(r);
+        updateFocus();
+    }
+
+    private final Runnable focusTick = new Runnable() {
+        public void run() {
+            if (!focusRun) return;
+            focusSec--;
+            if (focusSec <= 0) {
+                focusRun = false;
+                focusSec = FOCUS_LEN;
+                Toast.makeText(MainActivity.this, "Фокус завершён. Отдохните 5 минут", Toast.LENGTH_LONG).show();
+            } else {
+                handler.postDelayed(this, 1000);
+            }
+            updateFocus();
+        }
+    };
+
+    private void focusToggle() {
+        focusRun = !focusRun;
+        if (focusRun) handler.postDelayed(focusTick, 1000);
+        else handler.removeCallbacks(focusTick);
+        updateFocus();
+    }
+
+    private void updateFocus() {
+        if (focusTv != null) focusTv.setText(String.format(Locale.US, "%02d:%02d", focusSec / 60, focusSec % 60));
+        if (focusBtn != null) focusBtn.setText(focusRun ? "Пауза" : "Старт");
+    }
+
+    private void waterSection() {
+        String key = "water_" + ft("yyyyMMdd", new Date());
+        int n = prefs.getInt(key, 0);
+        LinearLayout s = section("Вода");
+        s.addView(row(n + " из 8 стаканов", 22, FG));
+        View track = new View(this);
+        track.setBackground(shape(0x33808080, dp(3)));
+        LinearLayout bar = new LinearLayout(this);
+        bar.setBackground(shape(0x33808080, dp(3)));
+        View fill = new View(this);
+        fill.setBackground(shape(accent, dp(3)));
+        float f = Math.min(1f, n / 8f);
+        bar.addView(fill, new LinearLayout.LayoutParams(0, dp(5), Math.max(0.001f, f)));
+        bar.addView(new View(this), new LinearLayout.LayoutParams(0, dp(5), Math.max(0.001f, 1 - f)));
+        LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(-1, -2);
+        bp.setMargins(0, dp(8), 0, dp(10));
+        s.addView(bar, bp);
+        LinearLayout r = new LinearLayout(this);
+        TextView minus = pill("−", 0x00000000, FG, () -> {
+            prefs.edit().putInt(key, Math.max(0, n - 1)).apply();
+            refreshFeed();
+        });
+        TextView plus = pill("+ стакан", accent, BG, () -> {
+            prefs.edit().putInt(key, n + 1).apply();
+            refreshFeed();
+        });
+        r.addView(minus);
+        LinearLayout.LayoutParams pp = new LinearLayout.LayoutParams(-2, -2);
+        pp.setMargins(dp(10), 0, 0, 0);
+        r.addView(plus, pp);
+        s.addView(r);
+    }
+
+    private void quoteSection() {
+        LinearLayout s = section("Цитата дня");
+        int idx = (int) ((System.currentTimeMillis() / 86400000L) % QUOTES.length);
+        TextView q = row("«" + QUOTES[idx] + "»", 18, FG);
+        q.setTypeface(Typeface.create(Typeface.SERIF, Typeface.ITALIC));
+        q.setLineSpacing(0, 1.15f);
+        s.addView(q);
+    }
+
+    private void listSection(String title, String key, String hint, boolean check) {
         LinearLayout s = section(title);
         List<String> items = list(key);
         for (int i = 0; i < items.size(); i++) {
             final int idx = i;
-            TextView t = row(items.get(i), 18, FG);
+            String raw = items.get(i);
+            boolean done = check && raw.startsWith("1|");
+            String txt = check ? raw.substring(2) : raw;
+            TextView t = row((check ? (done ? "●  " : "○  ") : "") + txt, 17, done ? MUTE : FG);
+            if (done) t.setPaintFlags(t.getPaintFlags() | Paint.STRIKE_THRU_TEXT_FLAG);
+            if (check) t.setOnClickListener(v -> {
+                items.set(idx, (done ? "0|" : "1|") + txt);
+                save(key, items);
+                refreshFeed();
+            });
             t.setOnLongClickListener(v -> { items.remove(idx); save(key, items); refreshFeed(); return true; });
             s.addView(t);
         }
@@ -478,7 +623,7 @@ public class MainActivity extends Activity {
         TextView add = btn("+ Добавить", () -> {
             String t = in.getText().toString().trim();
             if (t.isEmpty()) return;
-            items.add(0, t);
+            items.add(0, check ? "0|" + t : t);
             save(key, items);
             refreshFeed();
         });
@@ -509,7 +654,7 @@ public class MainActivity extends Activity {
             m.put(x.getPackageName(), (o == null ? 0 : o) + t);
             total += t;
         }
-        s.addView(row(fmtMs(total), 40, FG));
+        s.addView(row(fmtMs(total), 36, FG));
         List<Map.Entry<String, Long>> es = new ArrayList<>(m.entrySet());
         es.sort((x, y) -> Long.compare(y.getValue(), x.getValue()));
         for (int i = 0; i < Math.min(4, es.size()); i++) {
@@ -537,11 +682,12 @@ public class MainActivity extends Activity {
         optB.removeAllViews();
         TextView t = row("Настройки", 38, FG);
         t.setTypeface(Typeface.DEFAULT_BOLD);
-        t.setLetterSpacing(-0.01f);
         optB.addView(t);
 
         optSection("Главный экран");
         optB.addView(opt("Избранное и порядок", false, () -> show("favs")));
+        optB.addView(opt("Скрыть верхнюю панель", prefs.getBoolean("hide_bar", false),
+                () -> restyle("hide_bar", !prefs.getBoolean("hide_bar", false))));
 
         optSection("Часы");
         int ck = prefs.getInt("clock", 0);
@@ -550,31 +696,34 @@ public class MainActivity extends Activity {
             optB.addView(opt(CLOCK_NAMES[i], i == ck, () -> restyle("clock", k)));
         }
 
-        optSection("Фон");
+        optSection("Тема");
         int th = prefs.getInt("theme", 0);
         for (int i = 0; i < THEME_NAMES.length; i++) {
             final int k = i;
             optB.addView(opt(THEME_NAMES[i], i == th, () -> restyle("theme", k)));
         }
 
-        optSection("Акцент");
-        int acc = prefs.getInt("accent", 0);
-        LinearLayout dots = new LinearLayout(this);
-        dots.setPadding(0, dp(6), 0, dp(6));
-        for (int i = 0; i < ACC.length; i++) {
-            final int k = i;
-            View d = new View(this);
-            GradientDrawable g = new GradientDrawable();
-            g.setShape(GradientDrawable.OVAL);
-            g.setColor(ACC[i]);
-            if (i == acc) g.setStroke(dp(3), FG);
-            d.setBackground(g);
-            d.setOnClickListener(v -> restyle("accent", k));
-            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(dp(28), dp(28));
-            p.setMargins(0, 0, dp(12), 0);
-            dots.addView(d, p);
+        optSection("Цвет акцента");
+        int[] pal = palette();
+        int cur = prefs.getInt("accentC", 0xFF5FD39A);
+        for (int r = 0; r < pal.length; r += 7) {
+            LinearLayout row = new LinearLayout(this);
+            row.setPadding(0, dp(4), 0, dp(4));
+            for (int i = r; i < Math.min(r + 7, pal.length); i++) {
+                final int c = pal[i];
+                View d = new View(this);
+                GradientDrawable g = new GradientDrawable();
+                g.setShape(GradientDrawable.OVAL);
+                g.setColor(c);
+                if (c == cur) g.setStroke(dp(3), FG);
+                d.setBackground(g);
+                d.setOnClickListener(v -> restyle("accentC", c));
+                LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, dp(34), 1f);
+                p.setMargins(dp(2), 0, dp(2), 0);
+                row.addView(d, p);
+            }
+            optB.addView(row);
         }
-        optB.addView(dots);
 
         optSection("Размер текста");
         int sz = prefs.getInt("size", 1);
@@ -583,27 +732,59 @@ public class MainActivity extends Activity {
             optB.addView(opt(SIZE_NAMES[i], i == sz, () -> restyle("size", k)));
         }
 
+        optSection("Пауза перед запуском");
+        int ps = prefs.getInt("pause", 5);
+        for (int sec : PAUSE_SEC) {
+            final int v = sec;
+            optB.addView(opt(sec == 0 ? "Выключена" : sec + " сек", ps == sec, () -> restyle("pause", v)));
+        }
+
+        optSection("Виджеты ленты");
+        optB.addView(opt("Фокус-таймер", on("w_focus"), () -> toggleWidget("w_focus")));
+        optB.addView(opt("Вода", on("w_water"), () -> toggleWidget("w_water")));
+        optB.addView(opt("Цитата дня", on("w_quote"), () -> toggleWidget("w_quote")));
+        optB.addView(opt("Задачи", on("w_tasks"), () -> toggleWidget("w_tasks")));
+        optB.addView(opt("Заметки", on("w_notes"), () -> toggleWidget("w_notes")));
+        optB.addView(opt("Экранное время", on("w_screen"), () -> toggleWidget("w_screen")));
+
         optSection("Система");
         optB.addView(opt("Сделать лаунчером по умолчанию", false, this::homeSettings));
         optB.addView(opt("Не выгружать лаунчер (EMUI)", false, this::huawei));
 
-        TextView foot = row("ТИХИЙ  ·  МИНИМАЛИЗМ", 11, MUTE);
+        TextView foot = row("ТИХИЙ  ·  v5", 11, MUTE);
         foot.setLetterSpacing(0.15f);
         foot.setPadding(0, dp(40), 0, 0);
         optB.addView(foot);
     }
 
+    private int[] palette() {
+        int[] p = new int[28];
+        int i = 0;
+        for (int h = 0; h < 360; h += 30) p[i++] = Color.HSVToColor(new float[]{h, 0.75f, 1f});
+        for (int h = 0; h < 360; h += 30) p[i++] = Color.HSVToColor(new float[]{h, 0.35f, 1f});
+        p[i++] = 0xFFFFFFFF;
+        p[i++] = 0xFFBDBDBD;
+        p[i++] = 0xFF777777;
+        p[i] = 0xFF333333;
+        return p;
+    }
+
+    private void toggleWidget(String key) {
+        prefs.edit().putBoolean(key, !on(key)).apply();
+        buildOptions();
+    }
+
     private void optSection(String title) {
         TextView t = row(up(title), 11, accent);
         t.setLetterSpacing(0.2f);
-        t.setPadding(0, dp(28), 0, dp(6));
+        t.setPadding(0, dp(26), 0, dp(6));
         optB.addView(t);
     }
 
     private LinearLayout opt(String name, boolean sel, Runnable r) {
         LinearLayout l = new LinearLayout(this);
         l.setGravity(Gravity.CENTER_VERTICAL);
-        l.setPadding(0, dp(12), 0, dp(12));
+        l.setPadding(0, dp(11), 0, dp(11));
         TextView t = row(name, 18, sel ? FG : MUTE);
         t.setPadding(0, 0, 0, 0);
         t.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1f));
@@ -615,8 +796,11 @@ public class MainActivity extends Activity {
         return l;
     }
 
-    private void restyle(String key, int v) {
-        prefs.edit().putInt(key, v).putBoolean("reopen", true).apply();
+    private void restyle(String key, Object v) {
+        SharedPreferences.Editor e = prefs.edit();
+        if (v instanceof Boolean) e.putBoolean(key, (Boolean) v);
+        else e.putInt(key, (Integer) v);
+        e.putBoolean("reopen", true).apply();
         recreate();
     }
 
@@ -646,7 +830,7 @@ public class MainActivity extends Activity {
         TextView t = row("Избранное", 32, FG);
         t.setTypeface(Typeface.DEFAULT_BOLD);
         favB.addView(t);
-        favB.addView(row("Сверху вниз. Первые пять показываются кружками в ленте приложений.", 13, MUTE));
+        favB.addView(row("Сверху вниз, как на главном экране", 13, MUTE));
         List<String> p = list("pinned");
         if (p.isEmpty()) favB.addView(row("Пока пусто", 16, MUTE));
         for (int i = 0; i < p.size(); i++) {
@@ -750,7 +934,8 @@ public class MainActivity extends Activity {
     }
 
     private void launch(String pkg) {
-        if (list("slow").contains(pkg)) showPause(pkg);
+        if (prefs.getInt("pause", 5) > 0 && list("slow").contains(pkg)) showPause(pkg);
+        else if (prefs.getInt("pause", 5) > 0 && list("slow").isEmpty()) showPause(pkg);
         else start(pkg);
     }
 
@@ -836,6 +1021,7 @@ public class MainActivity extends Activity {
         t.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp * sc);
         t.setTextColor(color);
         t.setPadding(0, dp(8), 0, dp(8));
+        if (theme == 5) t.setTypeface(Typeface.MONOSPACE);
         return t;
     }
 
@@ -846,10 +1032,24 @@ public class MainActivity extends Activity {
         return t;
     }
 
+    private TextView pill(String s, int bgColor, int textColor, Runnable r) {
+        TextView t = row(s, 15, textColor);
+        t.setGravity(Gravity.CENTER);
+        t.setPadding(dp(20), dp(10), dp(20), dp(10));
+        t.setBackground(shape2(bgColor, dp(30), bgColor == 0x00000000 ? FG : 0));
+        t.setOnClickListener(v -> r.run());
+        return t;
+    }
+
     private GradientDrawable shape(int color, int radius) {
+        return shape2(color, radius, 0);
+    }
+
+    private GradientDrawable shape2(int color, int radius, int stroke) {
         GradientDrawable g = new GradientDrawable();
         g.setColor(color);
         g.setCornerRadius(radius);
+        if (stroke != 0) g.setStroke(dp(1), stroke);
         return g;
     }
 
