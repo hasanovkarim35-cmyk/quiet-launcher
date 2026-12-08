@@ -935,7 +935,6 @@ public class MainActivity extends Activity {
 
     private void launch(String pkg) {
         if (prefs.getInt("pause", 5) > 0 && list("slow").contains(pkg)) showPause(pkg);
-        else if (prefs.getInt("pause", 5) > 0 && list("slow").isEmpty()) showPause(pkg);
         else start(pkg);
     }
 
