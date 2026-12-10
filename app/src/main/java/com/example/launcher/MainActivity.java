@@ -8,13 +8,19 @@ import android.app.usage.UsageStatsManager;
 import android.content.ComponentName;
 import android.content.Intent;
 import android.content.SharedPreferences;
-import android.graphics.ColorFilter;
+import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
+import android.content.res.Resources;
+import android.content.res.XmlResourceParser;
+import android.graphics.Color;
 import android.graphics.ColorMatrix;
 import android.graphics.ColorMatrixColorFilter;
 import android.graphics.Paint;
 import android.graphics.PorterDuff;
-import android.graphics.PorterDuffColorFilter;
+import android.graphics.Rect;
 import android.graphics.Typeface;
+import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Bundle;
@@ -23,29 +29,37 @@ import android.os.Looper;
 import android.os.Process;
 import android.provider.Settings;
 import android.text.Editable;
+import android.text.TextUtils;
 import android.text.TextWatcher;
+import android.util.LruCache;
 import android.util.TypedValue;
-import android.view.GestureDetector;
 import android.view.Gravity;
+import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.BaseAdapter;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ListView;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
-import androidx.recyclerview.widget.GridLayoutManager;
-import androidx.recyclerview.widget.RecyclerView;
-import com.example.launcher.data.AppRepository;
-import com.example.launcher.data.LauncherStore;
-import com.example.launcher.icons.IconPackManager;
-import com.example.launcher.system.SystemActions;
-import com.example.launcher.ui.DrawerAdapter;
-import com.example.launcher.ui.HomeAdapter;
+import org.xmlpull.v1.XmlPullParser;
 import java.text.SimpleDateFormat;
-import java.util.*;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Calendar;
+import java.util.Collections;
+import java.util.Date;
+import java.util.HashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
 
 public class MainActivity extends Activity {
     private static final String[] THEME_NAMES = {"Классика", "Material 3", "Liquid glass", "Неон", "Бумага", "Терминал"};
@@ -59,14 +73,15 @@ public class MainActivity extends Activity {
     private static final float[] SCALE = {0.85f, 1f, 1.2f};
     private static final int[] PAUSE_SEC = {0, 3, 5, 10, 15, 30};
     private static final String[] ICON_STYLE = {"Оригинал", "Ч/Б", "Акцент", "Инверсия"};
-    private static final String[] ICON_SIZE_NAMES = {"маленький", "средний", "большой"};
     private static final int[] ICON_DP = {24, 32, 40};
-    private static final int[] GRID_COLS = {3, 4, 5};
-    private static final int[] GRID_ROWS = {4, 5, 6, 7};
     private static final String[] ANIM_NAMES = {"Нет", "Плавно", "Слайд", "Масштаб"};
     private static final String[] SPEED_NAMES = {"Быстро", "Обычно", "Медленно"};
     private static final int[] SPEED_MS = {120, 220, 380};
     private static final String[] LAUNCH_NAMES = {"Нет", "Затухание", "Сжатие"};
+    private static final int[] ROWS = {4, 6, 8, 10};
+    private static final String[] PACK_ACTIONS = {
+            "org.adw.launcher.THEMES", "com.novalauncher.THEME",
+            "com.anddoes.launcher.THEME", "com.teslacoilsw.launcher.THEME"};
     private static final String[] QUOTES = {
             "Мы то, что делаем постоянно. Совершенство — это привычка.",
             "Путь в тысячу ли начинается с первого шага.",
@@ -77,42 +92,88 @@ public class MainActivity extends Activity {
             "Делай что должно, и будь что будет.",
             "Всё великое начинается с малого."};
     private static final String SEP = "|§|";
+    private static final int ITEM = 20;
     private static final int FOCUS_LEN = 25 * 60;
     private static final String[] U = {"ноль", "один", "два", "три", "четыре", "пять", "шесть", "семь",
             "восемь", "девять", "десять", "одиннадцать", "двенадцать", "тринадцать", "четырнадцать",
             "пятнадцать", "шестнадцать", "семнадцать", "восемнадцать", "девятнадцать"};
     private static final String[] T = {"", "", "двадцать", "тридцать", "сорок", "пятьдесят"};
 
+    // Раскладка: английская клавиатура -> русская (ЙЦУКЕН)
+    private static final String EN = "qwertyuiop[]asdfghjkl;'zxcvbnm,.";
+    private static final String RU = "йцукенгшщзхъфывапролджэячсмитьбю";
+    // Транслитерация: русский -> латиница
+    private static final String CYR = "абвгдеёжзийклмнопрстуфхцчшщъыьэюя";
+    private static final String[] LAT = {"a", "b", "v", "g", "d", "e", "yo", "zh", "z", "i", "y", "k", "l", "m",
+            "n", "o", "p", "r", "s", "t", "u", "f", "h", "ts", "ch", "sh", "sch", "", "y", "", "e", "yu", "ya"};
+    // Латиница -> русский (для поиска по англ. названиям)
+    private static final String SIMPLE_LAT = "abvgdezijklmnoprstufhcw";
+    private static final String[] SIMPLE_CYR = {"а", "б", "в", "г", "д", "е", "з", "и", "й", "к", "л", "м", "н",
+            "о", "п", "р", "с", "т", "у", "ф", "х", "к", "в"};
+    private static final String[] MULTI_LAT = {"shch", "sch", "sh", "ch", "zh", "yo", "yu", "ya", "ts"};
+    private static final String[] MULTI_CYR = {"щ", "щ", "ш", "ч", "ж", "ё", "ю", "я", "ц"};
+
+    static class AppEntry {
+        final String label, pkg, letter;
+        AppEntry(String label, String pkg) {
+            this.label = label;
+            this.pkg = pkg;
+            this.letter = letterOf(label);
+        }
+    }
+
+    static class Row {
+        final boolean header;
+        final String text;
+        final AppEntry app;
+        Row(boolean header, String text, AppEntry app) {
+            this.header = header;
+            this.text = text;
+            this.app = app;
+        }
+    }
+
+    static class Scored {
+        final AppEntry a;
+        final int s;
+        Scored(AppEntry a, int s) {
+            this.a = a;
+            this.s = s;
+        }
+    }
+
     private SharedPreferences prefs;
-    private AppRepository repo;
-    private LauncherStore store;
-    private final Handler handler = new Handler(Looper.getMainLooper());
-    private GestureDetector gd;
+    private final List<AppEntry> apps = new ArrayList<>();
+    private final List<Row> rows = new ArrayList<>();
+    private final List<Integer> idxPos = new ArrayList<>();
+    private final List<String> idxLetters = new ArrayList<>();
+    private List<String> packs = new ArrayList<>();
+    private HashMap<String, String> packMap = new HashMap<>();
+    private Resources packRes;
     private final Map<String, View> screens = new HashMap<>();
-
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private LruCache<String, Drawable> iconCache;
+    private volatile boolean loaded;
     private FrameLayout root, onb;
-    private LinearLayout homeB, drawerB, feedB, optB, favB, pauseV;
-    private RecyclerView homeRv, drawerRv;
-    private HomeAdapter homeAdapter;
-    private DrawerAdapter drawerAdapter;
-    private TextView clock, date, homeHint, drawerHint, focusTv, focusBtn;
+    private LinearLayout homeB, pinnedB, drawerB, indexB, feedB, optB, favB, folderB, pauseV;
+    private ListView list;
+    private BaseAdapter adapter;
+    private TextView clock, date, drawerHint, focusTv, focusBtn;
     private EditText search;
-
-    private String screen = "home";
+    private String screen = "home", folderName = "";
     private boolean pickMode, focusRun;
-    private int focusSec = FOCUS_LEN, obPage;
+    private int focusSec = FOCUS_LEN, obPage, lastIdx = -1;
     private float sc, x0, y0;
+    private long downT, lastTap;
     private int accent, BG, CARD, FG, MUTE, RAD, STROKE, theme;
 
-    // ---------- жизненный цикл ----------
+    // ====================== жизненный цикл ======================
 
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
         prefs = getSharedPreferences("launcher", MODE_PRIVATE);
-        store = new LauncherStore(this);
-        repo = AppRepository.get(this);
-
+        iconCache = new LruCache<>(80);
         theme = prefs.getInt("theme", 0);
         BG = THEME_BG[theme];
         CARD = THEME_CARD[theme];
@@ -135,31 +196,29 @@ public class MainActivity extends Activity {
         else
             root.setBackgroundColor(BG);
 
-        buildHome();
-        buildDrawer();
+        homeB = col();
+        drawerB = vl();
+        drawerB.setPadding(dp(22), dp(40), dp(44), dp(16));
         feedB = col();
         optB = col();
         favB = col();
-        addScreen("feed", scroll(feedB));
-        addScreen("options", scroll(optB));
-        addScreen("favs", scroll(favB));
+        folderB = col();
+        addScreen("home", scrollOf(homeB));
+        addScreen("drawer", drawerB);
+        addScreen("feed", scrollOf(feedB));
+        addScreen("options", scrollOf(optB));
+        addScreen("favs", scrollOf(favB));
+        addScreen("folder", scrollOf(folderB));
+        buildHome();
+        buildDrawer();
         buildOverlay();
         buildOnboarding();
         setContentView(root);
 
-        gd = new GestureDetector(this, new GestureDetector.SimpleOnGestureListener() {
-            @Override public boolean onDown(MotionEvent e) { return true; }
-
-            @Override public boolean onDoubleTap(MotionEvent e) {
-                if (!screen.equals("home") || isBusy()) return false;
-                if (isOnInteractive(homeRv, e.getRawX(), e.getRawY())) return false;
-                SystemActions.lockScreen(MainActivity.this);
-                return true;
-            }
-        });
-
-        String pack = prefs.getString("icon_pack", null);
-        repo.background(() -> IconPackManager.get(this).select(pack));
+        loadApps();
+        scanPacks();
+        String pk = prefs.getString("icon_pack", "");
+        if (!pk.isEmpty()) loadPack(pk);
 
         boolean reopen = prefs.getBoolean("reopen", false);
         prefs.edit().putBoolean("reopen", false).apply();
@@ -173,15 +232,7 @@ public class MainActivity extends Activity {
         root.setAlpha(1f);
         root.setScaleX(1f);
         root.setScaleY(1f);
-        repo.reload(apps -> refreshAfterChange());
-        handler.removeCallbacks(minuteTick);
-        minuteTick.run();
-    }
-
-    @Override
-    protected void onPause() {
-        super.onPause();
-        handler.removeCallbacks(minuteTick);
+        if (screen.equals("home")) refreshHome();
     }
 
     @Override
@@ -198,86 +249,107 @@ public class MainActivity extends Activity {
         else if (pauseV.getVisibility() == View.VISIBLE) pauseV.setVisibility(View.GONE);
         else if (screen.equals("drawer") && pickMode) { pickMode = false; show("favs"); }
         else if (screen.equals("favs")) show("options");
+        else if (screen.equals("folder")) show("home");
         else if (!screen.equals("home")) show("home");
     }
 
     @Override
-    public void onTrimMemory(int level) {
-        super.onTrimMemory(level);
-        repo.onTrim(level);
+    public void onRequestPermissionsResult(int code, String[] p, int[] r) {
+        super.onRequestPermissionsResult(code, p, r);
+        if (screen.equals("feed")) refreshFeed();
     }
 
-    private final Runnable minuteTick = new Runnable() {
-        @Override public void run() {
-            refreshClock();
-            handler.postDelayed(this, 60000 - (System.currentTimeMillis() % 60000) + 50);
-        }
-    };
-
-    private boolean isBusy() {
-        return pauseV.getVisibility() == View.VISIBLE || onb.getVisibility() == View.VISIBLE;
-    }
-
-    // ---------- касания и жесты ----------
+    // ====================== жесты ======================
 
     @Override
     public boolean dispatchTouchEvent(MotionEvent e) {
-        boolean busy = isBusy();
-        if (!busy && screen.equals("home")) gd.onTouchEvent(e);
-
-        if (e.getAction() == MotionEvent.ACTION_DOWN) {
+        boolean busy = pauseV.getVisibility() == View.VISIBLE || onb.getVisibility() == View.VISIBLE;
+        if (busy) return super.dispatchTouchEvent(e);
+        int act = e.getActionMasked();
+        if (act == MotionEvent.ACTION_DOWN) {
             x0 = e.getX();
             y0 = e.getY();
-        } else if (e.getAction() == MotionEvent.ACTION_UP && !busy) {
+            downT = System.currentTimeMillis();
+        } else if (act == MotionEvent.ACTION_UP) {
             float dx = e.getX() - x0, dy = e.getY() - y0, t = dp(90);
-            if (Math.abs(dx) > Math.abs(dy)) {
+            long now = System.currentTimeMillis();
+            boolean tap = Math.abs(dx) < dp(12) && Math.abs(dy) < dp(12) && now - downT < 250;
+            boolean notIndex = x0 < getResources().getDisplayMetrics().widthPixels - dp(50);
+            if (tap) {
+                // Двойной тап по пустому месту на главном экране -> блокировка
+                if (screen.equals("home") && now - lastTap < 350 && !onPinned(e)) {
+                    lastTap = 0;
+                    lockScreen();
+                } else {
+                    lastTap = now;
+                }
+            } else if (Math.abs(dx) > Math.abs(dy)) {
                 if (dx > t && screen.equals("home")) show("feed");
                 else if (dx < -t && screen.equals("home")) show("options");
                 else if (dx < -t && screen.equals("feed")) show("home");
                 else if (dx > t && screen.equals("options")) show("home");
-            } else if (dy < -t && screen.equals("home")) {
-                pickMode = false;
-                show("drawer");
-            } else if (dy > t && screen.equals("home")) {
-                SystemActions.expandNotifications(this);
-            } else if (dy > t && screen.equals("drawer") && !drawerRv.canScrollVertically(-1)) {
-                show("home");
+            } else {
+                if (dy < -t && screen.equals("home")) {
+                    pickMode = false;
+                    show("drawer");
+                } else if (dy > t && screen.equals("home")) {
+                    openShade();
+                } else if (dy > t && screen.equals("drawer") && notIndex && list.getFirstVisiblePosition() == 0) {
+                    show("home");
+                }
             }
         }
         return super.dispatchTouchEvent(e);
     }
 
-    private boolean isOnInteractive(View v, float rx, float ry) {
-        if (v.getVisibility() != View.VISIBLE) return false;
-        int[] loc = new int[2];
-        v.getLocationOnScreen(loc);
-        boolean inside = rx >= loc[0] && rx < loc[0] + v.getWidth()
-                && ry >= loc[1] && ry < loc[1] + v.getHeight();
-        if (!inside) return false;
-        if (v.isClickable() || v.isLongClickable()) return true;
-        if (v instanceof ViewGroup) {
-            ViewGroup g = (ViewGroup) v;
-            for (int i = 0; i < g.getChildCount(); i++)
-                if (isOnInteractive(g.getChildAt(i), rx, ry)) return true;
-        }
-        return false;
+    private boolean onPinned(MotionEvent e) {
+        Rect r = new Rect();
+        pinnedB.getGlobalVisibleRect(r);
+        return r.contains((int) e.getRawX(), (int) e.getRawY());
     }
 
-    // ---------- навигация и анимации ----------
+    private void lockScreen() {
+        if (!ActionService.lock()) needAccessibility();
+    }
+
+    private void openShade() {
+        if (!ActionService.shade()) needAccessibility();
+    }
+
+    private void needAccessibility() {
+        Toast.makeText(this, "Включите «Тихий: действия» в специальных возможностях", Toast.LENGTH_LONG).show();
+        open(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
+    }
+
+    // ====================== экраны и анимации ======================
+
+    private void addScreen(String name, View v) {
+        v.setVisibility(View.GONE);
+        screens.put(name, v);
+        root.addView(v, new FrameLayout.LayoutParams(-1, -1));
+    }
+
+    private ScrollView scrollOf(View content) {
+        ScrollView s = new ScrollView(this);
+        s.setFillViewport(true);
+        s.addView(content);
+        return s;
+    }
 
     private void show(String n) {
         screen = n;
         for (Map.Entry<String, View> e : screens.entrySet())
             e.getValue().setVisibility(e.getKey().equals(n) ? View.VISIBLE : View.GONE);
+        indexB.setVisibility(n.equals("drawer") ? View.VISIBLE : View.GONE);
         if (n.equals("home")) refreshHome();
         if (n.equals("drawer")) {
             search.setText("");
-            drawerAdapter.setQuery("");
-            refreshDrawerHint();
+            refreshDrawer();
         }
         if (n.equals("feed")) refreshFeed();
         if (n.equals("favs")) refreshFavs();
         if (n.equals("options")) buildOptions();
+        if (n.equals("folder")) buildFolder();
         animateScreen(screens.get(n), n);
     }
 
@@ -287,7 +359,6 @@ public class MainActivity extends Activity {
 
     private void animateScreen(View cur, String n) {
         int anim = prefs.getInt("anim", 1);
-        long dur = speed();
         cur.setAlpha(1f);
         cur.setTranslationX(0);
         cur.setTranslationY(0);
@@ -307,71 +378,23 @@ public class MainActivity extends Activity {
             cur.setScaleY(0.92f);
             cur.setAlpha(0);
         }
-        cur.animate().alpha(1f).translationX(0).translationY(0).scaleX(1f).scaleY(1f)
-                .setDuration(dur).start();
+        cur.animate().alpha(1f).translationX(0).translationY(0).scaleX(1f).scaleY(1f).setDuration(speed()).start();
     }
 
-    private void addScreen(String name, View content) {
-        content.setVisibility(View.GONE);
-        screens.put(name, content);
-        root.addView(content, new FrameLayout.LayoutParams(-1, -1));
-    }
-
-    private ScrollView scroll(View content) {
-        ScrollView s = new ScrollView(this);
-        s.setFillViewport(true);
-        s.addView(content);
-        return s;
-    }
-
-    /** Обновляет всё, что зависит от набора приложений и избранного. */
-    private void refreshAfterChange() {
-        if (homeHint != null) homeHint.setVisibility(store.pinned().isEmpty() ? View.VISIBLE : View.GONE);
-        if (homeAdapter != null) homeAdapter.notifyDataSetChanged();
-        if (drawerAdapter != null && search != null) drawerAdapter.setQuery(search.getText().toString());
-        if (screen.equals("favs")) refreshFavs();
-    }
-
-    // ---------- главный экран ----------
+    // ====================== главный экран ======================
 
     private void buildHome() {
-        homeB = col();
         clock = row("", 84, FG);
         date = row("", 15, accent);
-        homeHint = row("Проведите вверх и удерживайте приложение, чтобы добавить его сюда", 14, MUTE);
-
-        homeRv = new RecyclerView(this);
-        final int cols = prefs.getInt("grid_cols", 4);
-        homeRv.setLayoutManager(new GridLayoutManager(this, cols));
-        homeAdapter = new HomeAdapter(this, repo, store, new HomeAdapter.Listener() {
-            @Override public void onApp(String pkg) { launch(pkg); }
-            @Override public void onFolder(String folderId) { folderDialog(folderId); }
-            @Override public void onMenu(String token, View anchor) { menuToken(token); }
-        }, dp(ICON_DP[prefs.getInt("icon_size", 1)]), FG);
-        homeAdapter.setTint(iconTint());
-        homeRv.setAdapter(homeAdapter);
-        homeRv.getViewTreeObserver().addOnGlobalLayoutListener(() -> {
-            int rows = GRID_ROWS[Math.max(0, Math.min(GRID_ROWS.length - 1, indexOf(GRID_ROWS, prefs.getInt("grid_rows", 6))))];
-            homeAdapter.setCellHeight(homeRv.getHeight() / rows);
-        });
-
+        pinnedB = vl();
+        pinnedB.setPadding(0, dp(30), 0, 0);
         homeB.addView(clock);
         homeB.addView(date);
-        LinearLayout.LayoutParams hp = new LinearLayout.LayoutParams(-1, -2);
-        hp.setMargins(0, dp(30), 0, 0);
-        homeB.addView(homeHint, hp);
-        homeB.addView(homeRv, new LinearLayout.LayoutParams(-1, 0, 1f));
-
+        homeB.addView(pinnedB);
         clock.setOnLongClickListener(v -> { show("options"); return true; });
-        addScreen("home", homeB);
     }
 
     private void refreshHome() {
-        refreshClock();
-        refreshAfterChange();
-    }
-
-    private void refreshClock() {
         Date now = new Date();
         String hh = ft("HH", now), mm = ft("mm", now);
         int h = Integer.parseInt(hh), m = Integer.parseInt(mm);
@@ -404,7 +427,7 @@ public class MainActivity extends Activity {
             case 5:
                 clock.setTypeface(Typeface.MONOSPACE);
                 clock.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13 * sc);
-                clock.setText("ЧАС  " + barText(h, 24, 16) + "\nМИН  " + barText(m, 60, 16));
+                clock.setText("ЧАС  " + bar(h, 24, 16) + "\nМИН  " + bar(m, 60, 16));
                 break;
             case 6:
                 clock.setTypeface(Typeface.create("sans-serif-black", Typeface.NORMAL));
@@ -425,14 +448,220 @@ public class MainActivity extends Activity {
         String d = ft("EEEE, d MMMM", now);
         date.setText(up(d.substring(0, 1)) + d.substring(1));
         date.setTextColor(accent);
+        buildHomeGrid();
     }
 
-    // ---------- все приложения (свайп вверх) ----------
+    // Сетка главного экрана: колонки и строки настраиваются, папки идут первыми.
+    private void buildHomeGrid() {
+        pinnedB.removeAllViews();
+        int cols = prefs.getInt("cols", 0) + 1;
+        int limit = cols * ROWS[prefs.getInt("rows", 2)];
+        List<View> cells = new ArrayList<>();
+        for (String[] f : folders()) {
+            final String name = f[0];
+            int count = f[1].split(",").length;
+            TextView t = row("▸  " + name + "   " + count, cols > 1 ? 14 : 22, accent);
+            t.setGravity(cols > 1 ? Gravity.CENTER : Gravity.START);
+            t.setPadding(0, dp(9), 0, dp(9));
+            t.setOnClickListener(v -> openFolder(name));
+            cells.add(t);
+        }
+        List<String> hidden = list("hidden");
+        for (String pkg : list("pinned")) {
+            AppEntry a = findApp(pkg);
+            if (a == null || hidden.contains(pkg)) continue;
+            final String p = pkg;
+            View v = cols > 1 ? cellView(a.label, p) : appRow(a.label, p, 26, FG);
+            v.setOnClickListener(x -> launch(p));
+            v.setOnLongClickListener(x -> { menu(p); return true; });
+            cells.add(v);
+        }
+        if (cells.isEmpty()) {
+            pinnedB.addView(row("Проведите вверх и удерживайте приложение, чтобы добавить его сюда", 14, MUTE));
+            return;
+        }
+        int n = Math.min(cells.size(), limit);
+        for (int i = 0; i < n; i += cols) {
+            LinearLayout line = new LinearLayout(this);
+            line.setGravity(Gravity.TOP);
+            for (int c = 0; c < cols; c++) {
+                int idx = i + c;
+                if (idx < n) line.addView(cells.get(idx), new LinearLayout.LayoutParams(0, -2, 1f));
+                else line.addView(new View(this), new LinearLayout.LayoutParams(0, 0, 1f));
+            }
+            pinnedB.addView(line);
+        }
+    }
+
+    private View cellView(String label, String pkg) {
+        LinearLayout c = vl();
+        c.setGravity(Gravity.CENTER_HORIZONTAL);
+        c.setPadding(dp(4), dp(10), dp(4), dp(10));
+        if (on("icons")) {
+            Drawable d = iconFor(pkg);
+            if (d != null) {
+                ImageView iv = new ImageView(this);
+                iv.setImageDrawable(d);
+                int s = dp(ICON_DP[prefs.getInt("icon_size", 1)]);
+                c.addView(iv, new LinearLayout.LayoutParams(s, s));
+            }
+        }
+        TextView t = row(label, 12, FG);
+        t.setGravity(Gravity.CENTER);
+        t.setSingleLine(true);
+        t.setEllipsize(TextUtils.TruncateAt.END);
+        t.setPadding(0, dp(4), 0, 0);
+        c.addView(t, new LinearLayout.LayoutParams(-1, -2));
+        return c;
+    }
+
+    // ====================== иконки и пакеты иконок ======================
+
+    private Drawable iconFor(String pkg) {
+        String key = pkg + "|" + prefs.getInt("icon_style", 0) + "|" + prefs.getString("icon_pack", "");
+        Drawable cached = iconCache.get(key);
+        if (cached != null) return cached;
+        Drawable d = null;
+        try {
+            String dn = packMap.get(pkg);
+            if (dn != null && packRes != null) {
+                int id = packRes.getIdentifier(dn, "drawable", prefs.getString("icon_pack", ""));
+                if (id != 0) d = packRes.getDrawable(id, null);
+            }
+            if (d == null) d = getPackageManager().getApplicationIcon(pkg);
+            d = d.mutate();
+            applyStyle(d);
+        } catch (Exception e) {
+            return null;
+        }
+        iconCache.put(key, d);
+        return d;
+    }
+
+    private void applyStyle(Drawable d) {
+        int st = prefs.getInt("icon_style", 0);
+        if (st == 1) {
+            ColorMatrix m = new ColorMatrix();
+            m.setSaturation(0);
+            d.setColorFilter(new ColorMatrixColorFilter(m));
+        } else if (st == 2) {
+            d.setColorFilter(accent, PorterDuff.Mode.SRC_IN);
+        } else if (st == 3) {
+            ColorMatrix m = new ColorMatrix(new float[]{
+                    -1, 0, 0, 0, 255,
+                    0, -1, 0, 0, 255,
+                    0, 0, -1, 0, 255,
+                    0, 0, 0, 1, 0});
+            d.setColorFilter(new ColorMatrixColorFilter(m));
+        }
+    }
+
+    // Ищем пакеты иконок (Nova, Adw и совместимые) в фоне.
+    private void scanPacks() {
+        new Thread(() -> {
+            PackageManager pm = getPackageManager();
+            Set<String> s = new LinkedHashSet<>();
+            for (String act : PACK_ACTIONS)
+                for (ResolveInfo r : pm.queryIntentActivities(new Intent(act), 0))
+                    s.add(r.activityInfo.packageName);
+            List<String> found = new ArrayList<>(s);
+            runOnUiThread(() -> {
+                packs = found;
+                if (screen.equals("options")) buildOptions();
+            });
+        }).start();
+    }
+
+    // Читаем appfilter.xml из пакета иконок в фоне: пакет -> имя иконки.
+    private void loadPack(final String pack) {
+        if (pack.isEmpty()) {
+            packMap = new HashMap<>();
+            packRes = null;
+            iconCache.evictAll();
+            refreshAll();
+            return;
+        }
+        new Thread(() -> {
+            HashMap<String, String> m = new HashMap<>();
+            Resources res = null;
+            try {
+                res = getPackageManager().getResourcesForApplication(pack);
+                int id = res.getIdentifier("appfilter", "xml", pack);
+                if (id != 0) {
+                    XmlResourceParser xp = res.getXml(id);
+                    int ev;
+                    while ((ev = xp.next()) != XmlPullParser.END_DOCUMENT) {
+                        if (ev == XmlPullParser.START_TAG && "item".equals(xp.getName())) {
+                            String comp = xp.getAttributeValue(null, "component");
+                            String draw = xp.getAttributeValue(null, "drawable");
+                            String p = componentPkg(comp);
+                            if (p != null && draw != null && !m.containsKey(p)) m.put(p, draw);
+                        }
+                    }
+                }
+            } catch (Exception e) {
+                res = null;
+                m.clear();
+            }
+            final Resources fr = res;
+            final HashMap<String, String> fm = m;
+            runOnUiThread(() -> {
+                packRes = fr;
+                packMap = fm;
+                iconCache.evictAll();
+                refreshAll();
+            });
+        }).start();
+    }
+
+    private static String componentPkg(String c) {
+        if (c == null) return null;
+        int a = c.indexOf('{');
+        if (a >= 0) c = c.substring(a + 1);
+        int s = c.indexOf('/');
+        if (s <= 0) return null;
+        return c.substring(0, s);
+    }
+
+    private void setPack(String pkg) {
+        prefs.edit().putString("icon_pack", pkg).apply();
+        loadPack(pkg);
+        buildOptions();
+    }
+
+    private String pkgLabel(String pkg) {
+        try {
+            PackageManager pm = getPackageManager();
+            return String.valueOf(pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)));
+        } catch (Exception e) {
+            return pkg;
+        }
+    }
+
+    private View appRow(String label, String pkg, int sp, int color) {
+        TextView t = row(label, sp, color);
+        Drawable d = on("icons") ? iconFor(pkg) : null;
+        if (d == null) {
+            t.setPadding(0, dp(9), 0, dp(9));
+            return t;
+        }
+        LinearLayout l = new LinearLayout(this);
+        l.setGravity(Gravity.CENTER_VERTICAL);
+        l.setPadding(0, dp(7), 0, dp(7));
+        ImageView iv = new ImageView(this);
+        iv.setImageDrawable(d);
+        int s = dp(ICON_DP[prefs.getInt("icon_size", 1)]);
+        l.addView(iv, new LinearLayout.LayoutParams(s, s));
+        t.setPadding(0, 0, 0, 0);
+        LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(0, -2, 1f);
+        tp.setMargins(dp(14), 0, 0, 0);
+        l.addView(t, tp);
+        return l;
+    }
+
+    // ====================== все приложения: список, поиск, алфавит ======================
 
     private void buildDrawer() {
-        drawerB = vl();
-        drawerB.setPadding(dp(22), dp(40), dp(22), dp(24));
-
         search = new EditText(this);
         search.setHint("Поиск");
         search.setHintTextColor(MUTE);
@@ -442,204 +671,381 @@ public class MainActivity extends Activity {
         search.setPadding(dp(22), dp(12), dp(22), dp(12));
         search.setBackground(shape(CARD, dp(RAD > 14 ? 30 : RAD)));
         drawerB.addView(search);
+        search.addTextChangedListener(new TextWatcher() {
+            public void beforeTextChanged(CharSequence s, int a, int c, int d) {}
+            public void onTextChanged(CharSequence s, int a, int c, int d) { refreshDrawer(); }
+            public void afterTextChanged(Editable e) {}
+        });
 
         drawerHint = row("", 13, MUTE);
         drawerB.addView(drawerHint);
 
-        drawerRv = new RecyclerView(this);
-        final int cols = prefs.getInt("grid_cols", 4);
-        GridLayoutManager glm = new GridLayoutManager(this, cols);
-        glm.setSpanSizeLookup(new GridLayoutManager.SpanSizeLookup() {
-            @Override public int getSpanSize(int pos) {
-                return drawerAdapter.isHeader(pos) ? cols : 1;
+        adapter = new BaseAdapter() {
+            @Override public int getCount() { return rows.size(); }
+            @Override public Object getItem(int p) { return rows.get(p); }
+            @Override public long getItemId(int p) { return p; }
+            @Override public View getView(int p, View cv, ViewGroup parent) {
+                Row r = rows.get(p);
+                if (r.header) {
+                    TextView t = row(r.text, 12, accent);
+                    t.setLetterSpacing(0.2f);
+                    t.setPadding(0, dp(18), 0, dp(4));
+                    return t;
+                }
+                return appRow(r.app.label, r.app.pkg, 20, FG);
+            }
+        };
+
+        list = new ListView(this);
+        list.setDividerHeight(0);
+        list.setSelector(new ColorDrawable(0));
+        list.setVerticalScrollBarEnabled(false);
+        list.setAdapter(adapter);
+        list.setOnItemClickListener((parent, view, pos, id) -> {
+            Row r = rows.get(pos);
+            if (r.header) return;
+            if (pickMode) {
+                flip(r.app.pkg, "pinned");
+                refreshDrawer();
+            } else {
+                launch(r.app.pkg);
             }
         });
-        drawerRv.setLayoutManager(glm);
-        drawerAdapter = new DrawerAdapter(this, repo, store, new DrawerAdapter.Listener() {
-            @Override public void onLaunch(String pkg) {
-                if (pickMode) {
-                    store.togglePinned(pkg);
-                    refreshAfterChange();
-                    refreshDrawerHint();
-                } else {
-                    launch(pkg);
+        list.setOnItemLongClickListener((parent, view, pos, id) -> {
+            Row r = rows.get(pos);
+            if (!r.header) menu(r.app.pkg);
+            return true;
+        });
+        drawerB.addView(list, new LinearLayout.LayoutParams(-1, 0, 1f));
+
+        indexB = vl();
+        indexB.setGravity(Gravity.CENTER_HORIZONTAL);
+        indexB.setVisibility(View.GONE);
+        root.addView(indexB, new FrameLayout.LayoutParams(dp(20), dp(ITEM), Gravity.END | Gravity.CENTER_VERTICAL));
+        indexB.setOnTouchListener((v, e) -> {
+            int n = idxPos.size();
+            if (n == 0) return true;
+            int act = e.getActionMasked();
+            if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) {
+                lastIdx = -1;
+                paintIndex(-1);
+                return true;
+            }
+            int idx = Math.max(0, Math.min(n - 1, (int) (e.getY() / dp(ITEM))));
+            paintIndex(idx);
+            if (idx != lastIdx) {
+                lastIdx = idx;
+                v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+                list.setSelectionFromTop(idxPos.get(idx), 0);
+            }
+            return true;
+        });
+    }
+
+    private void paintIndex(int sel) {
+        for (int k = 0; k < indexB.getChildCount(); k++)
+            ((TextView) indexB.getChildAt(k)).setTextColor(k == sel ? accent : MUTE);
+    }
+
+    private void refreshDrawer() {
+        if (adapter == null) return;
+        String q = search == null ? "" : search.getText().toString().trim();
+        rows.clear();
+        List<AppEntry> vis = visibleApps();
+        if (q.isEmpty()) {
+            String last = "";
+            for (AppEntry a : vis) {
+                if (!a.letter.equals(last)) {
+                    last = a.letter;
+                    rows.add(new Row(true, a.letter, null));
+                }
+                rows.add(new Row(false, null, a));
+            }
+        } else {
+            List<Scored> found = new ArrayList<>();
+            for (AppEntry a : vis) {
+                int s = score(a.label, q);
+                if (s >= 0) found.add(new Scored(a, s));
+            }
+            Collections.sort(found, (x, y) -> x.s != y.s
+                    ? Integer.compare(y.s, x.s)
+                    : x.a.label.compareToIgnoreCase(y.a.label));
+            for (Scored sc2 : found) rows.add(new Row(false, null, sc2.a));
+        }
+        drawerHint.setText(pickMode ? "Нажмите приложение, чтобы закрепить его на главном экране"
+                : (!loaded ? "Загрузка приложений…" : ""));
+        adapter.notifyDataSetChanged();
+        if (q.isEmpty()) buildIndex();
+        else {
+            indexB.removeAllViews();
+            idxPos.clear();
+            idxLetters.clear();
+        }
+    }
+
+    private void buildIndex() {
+        indexB.removeAllViews();
+        idxPos.clear();
+        idxLetters.clear();
+        for (int i = 0; i < rows.size(); i++)
+            if (rows.get(i).header) {
+                idxPos.add(i);
+                idxLetters.add(rows.get(i).text);
+            }
+        for (String l : idxLetters) {
+            TextView s = row(l, 11, MUTE);
+            s.setGravity(Gravity.CENTER);
+            s.setPadding(0, 0, 0, 0);
+            indexB.addView(s, new LinearLayout.LayoutParams(dp(20), dp(ITEM)));
+        }
+        FrameLayout.LayoutParams p = new FrameLayout.LayoutParams(dp(20), dp(ITEM) * idxLetters.size(),
+                Gravity.END | Gravity.CENTER_VERTICAL);
+        p.setMargins(0, 0, dp(6), 0);
+        indexB.setLayoutParams(p);
+    }
+
+    private List<AppEntry> visibleApps() {
+        List<AppEntry> r = new ArrayList<>();
+        List<String> h = list("hidden");
+        for (AppEntry a : apps) if (!h.contains(a.pkg)) r.add(a);
+        return r;
+    }
+
+    // ====================== умный поиск: раскладка, транслит, опечатки ======================
+
+    private static String toRu(String s) {
+        StringBuilder b = new StringBuilder();
+        for (char c : s.toLowerCase(Locale.ROOT).toCharArray()) {
+            int i = EN.indexOf(c);
+            b.append(i >= 0 ? RU.charAt(i) : c);
+        }
+        return b.toString();
+    }
+
+    private static String toLat(String s) {
+        StringBuilder b = new StringBuilder();
+        for (char c : s.toLowerCase(Locale.ROOT).toCharArray()) {
+            int i = CYR.indexOf(c);
+            b.append(i >= 0 ? LAT[i] : String.valueOf(c));
+        }
+        return b.toString();
+    }
+
+    private static String toCyr(String s) {
+        StringBuilder b = new StringBuilder();
+        int i = 0;
+        String w = s.toLowerCase(Locale.ROOT);
+        outer:
+        while (i < w.length()) {
+            for (int m = 0; m < MULTI_LAT.length; m++) {
+                if (w.startsWith(MULTI_LAT[m], i)) {
+                    b.append(MULTI_CYR[m]);
+                    i += MULTI_LAT[m].length();
+                    continue outer;
                 }
             }
-            @Override public void onLongPress(String pkg, View anchor) { appMenu(pkg); }
-        }, dp(ICON_DP[prefs.getInt("icon_size", 1)]), FG);
-        drawerAdapter.setTint(iconTint());
-        drawerRv.setAdapter(drawerAdapter);
-        drawerB.addView(drawerRv, new LinearLayout.LayoutParams(-1, 0, 1f));
-
-        search.addTextChangedListener(new TextWatcher() {
-            @Override public void beforeTextChanged(CharSequence s, int a, int c, int d) {}
-            @Override public void onTextChanged(CharSequence s, int a, int c, int d) {
-                drawerAdapter.setQuery(s.toString());
+            char c = w.charAt(i);
+            if (c == 'y') b.append("й");
+            else if (c == 'q') b.append("к");
+            else if (c == 'x') b.append("кс");
+            else {
+                int k = SIMPLE_LAT.indexOf(c);
+                b.append(k >= 0 ? SIMPLE_CYR[k] : String.valueOf(c));
             }
-            @Override public void afterTextChanged(Editable e) {}
+            i++;
+        }
+        return b.toString();
+    }
+
+    private static boolean subseq(String q, String s) {
+        int j = 0;
+        for (int i = 0; i < s.length() && j < q.length(); i++)
+            if (s.charAt(i) == q.charAt(j)) j++;
+        return j == q.length();
+    }
+
+    private static int lev(String a, String b) {
+        int[] prev = new int[b.length() + 1];
+        int[] cur = new int[b.length() + 1];
+        for (int j = 0; j <= b.length(); j++) prev[j] = j;
+        for (int i = 1; i <= a.length(); i++) {
+            cur[0] = i;
+            for (int j = 1; j <= b.length(); j++) {
+                int c = a.charAt(i - 1) == b.charAt(j - 1) ? 0 : 1;
+                cur[j] = Math.min(Math.min(cur[j - 1] + 1, prev[j] + 1), prev[j - 1] + c);
+            }
+            int[] t = prev;
+            prev = cur;
+            cur = t;
+        }
+        return prev[b.length()];
+    }
+
+    private static boolean fuzzy(String name, String q) {
+        for (String w : name.split("[^\\p{L}\\p{N}]+")) {
+            if (w.isEmpty()) continue;
+            String p = w.length() > q.length() ? w.substring(0, q.length()) : w;
+            if (lev(p, q) <= 1 || lev(w, q) <= 1) return true;
+        }
+        return false;
+    }
+
+    // Возвращает -1, если не подходит; чем выше, тем лучше совпадение.
+    private static int score(String name, String q) {
+        String ql = q.toLowerCase(Locale.ROOT).trim();
+        if (ql.isEmpty()) return 0;
+        String nl = name.toLowerCase(Locale.ROOT);
+        String nc = toCyr(nl);
+        String[] qs = {ql, toRu(ql), toLat(ql)};
+        String[] ns = {nl, nc};
+        int best = -1;
+        for (String qf : qs) {
+            if (qf.isEmpty()) continue;
+            for (String nf : ns) {
+                if (nf.startsWith(qf)) best = Math.max(best, 3);
+                else if (nf.contains(qf)) best = Math.max(best, 2);
+                else if (subseq(qf, nf)) best = Math.max(best, 1);
+                else if (qf.length() >= 4 && fuzzy(nf, qf)) best = Math.max(best, 1);
+            }
+        }
+        return best;
+    }
+
+    // ====================== меню приложения, папки, скрытие ======================
+
+    private void menu(String pkg) {
+        final boolean pinned = list("pinned").contains(pkg);
+        final String inFolder = folderOf(pkg);
+        final boolean slowOn = list("slow").contains(pkg);
+        List<String> names = new ArrayList<>();
+        List<Runnable> acts = new ArrayList<>();
+        names.add(pinned ? "Убрать с главного экрана" : "Закрепить на главном экране");
+        acts.add(() -> { flip(pkg, "pinned"); refreshAll(); });
+        names.add(inFolder == null ? "Добавить в папку" : "Убрать из папки «" + inFolder + "»");
+        acts.add(() -> {
+            if (inFolder == null) chooseFolder(pkg);
+            else { removeFromFolder(pkg); refreshAll(); }
         });
-        addScreen("drawer", drawerB);
-    }
-
-    private void refreshDrawerHint() {
-        drawerHint.setText(pickMode ? "Нажмите приложение, чтобы закрепить или убрать с главного экрана" : "");
-    }
-
-    // ---------- меню ----------
-
-    /** Меню для элемента главного экрана: приложение или папка. */
-    private void menuToken(String token) {
-        if (token.startsWith(LauncherStore.FOLDER)) {
-            folderMenu(token.substring(LauncherStore.FOLDER.length()));
-        } else {
-            appMenu(token.substring(LauncherStore.APP.length()));
-        }
-    }
-
-    private void appMenu(String pkg) {
-        final List<String> labels = new ArrayList<>();
-        final List<Runnable> actions = new ArrayList<>();
-        final String fid = folderOf(pkg);
-        boolean pinned = store.pinned().contains(LauncherStore.APP + pkg);
-        boolean slow = list("slow").contains(pkg);
-
-        if (fid != null) {
-            labels.add("Вынуть из папки");
-            actions.add(() -> { store.removeFromFolder(fid, pkg); refreshAfterChange(); });
-        } else {
-            labels.add(pinned ? "Убрать с главного экрана" : "Закрепить на главном экране");
-            actions.add(() -> { store.togglePinned(pkg); refreshAfterChange(); });
-            labels.add("В папку…");
-            actions.add(() -> folderPicker(pkg));
-        }
-        labels.add(slow ? "Выключить паузу перед запуском" : "Пауза перед запуском");
-        actions.add(() -> { flip(pkg, "slow"); refreshAfterChange(); });
-        labels.add("Скрыть");
-        actions.add(() -> { store.setHidden(pkg, true); refreshAfterChange(); });
-        labels.add("О приложении");
-        actions.add(() -> open(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                Uri.parse("package:" + pkg))));
-
+        names.add(slowOn ? "Выключить паузу перед запуском" : "Пауза перед запуском");
+        acts.add(() -> { flip(pkg, "slow"); refreshAll(); });
+        names.add("Скрыть из списка");
+        acts.add(() -> { flip(pkg, "hidden"); refreshAll(); });
+        names.add("Настройки приложения");
+        acts.add(() -> open(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + pkg))));
         new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog)
-                .setTitle(nameOf(pkg))
-                .setItems(labels.toArray(new String[0]), (d, i) -> actions.get(i).run())
+                .setTitle(labelOf(pkg))
+                .setItems(names.toArray(new String[0]), (d, i) -> acts.get(i).run())
                 .show();
     }
 
-    private void folderMenu(String id) {
-        LauncherStore.Folder f = store.folder(id);
-        if (f == null) return;
-        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog)
-                .setTitle(f.name)
-                .setItems(new String[]{"Открыть", "Вынуть приложение…", "Удалить папку"}, (d, i) -> {
-                    if (i == 0) folderDialog(id);
-                    else if (i == 1) pullOutDialog(id);
-                    else { dissolveFolder(id); refreshAfterChange(); }
-                })
-                .show();
-    }
-
-    private void folderDialog(String id) {
-        LauncherStore.Folder f = store.folder(id);
-        if (f == null) return;
-        final List<String> apps = new ArrayList<>(f.apps);
-        if (apps.isEmpty()) return;
-        String[] names = new String[apps.size()];
-        for (int i = 0; i < apps.size(); i++) names[i] = nameOf(apps.get(i));
-        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog)
-                .setTitle(f.name)
-                .setItems(names, (d, i) -> launch(apps.get(i)))
-                .show();
-    }
-
-    private void pullOutDialog(String id) {
-        LauncherStore.Folder f = store.folder(id);
-        if (f == null) return;
-        final List<String> apps = new ArrayList<>(f.apps);
-        String[] names = new String[apps.size()];
-        for (int i = 0; i < apps.size(); i++) names[i] = nameOf(apps.get(i));
-        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog)
-                .setTitle("Вынуть из «" + f.name + "»")
-                .setItems(names, (d, i) -> {
-                    store.removeFromFolder(id, apps.get(i));
-                    refreshAfterChange();
-                })
-                .show();
-    }
-
-    private void folderPicker(String pkg) {
-        final List<LauncherStore.Folder> fs = new ArrayList<>(store.folders());
+    private void chooseFolder(String pkg) {
+        final List<String[]> fs = folders();
         String[] names = new String[fs.size() + 1];
-        for (int i = 0; i < fs.size(); i++) names[i] = fs.get(i).name;
+        for (int i = 0; i < fs.size(); i++) names[i] = fs.get(i)[0];
         names[fs.size()] = "+ Новая папка";
         new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog)
-                .setTitle("В папку")
+                .setTitle("Папка")
                 .setItems(names, (d, i) -> {
-                    if (i < fs.size()) {
-                        moveToFolder(pkg, fs.get(i).id);
-                        refreshAfterChange();
-                    } else {
-                        askFolderName(pkg);
-                    }
+                    if (i == fs.size()) askFolderName(pkg);
+                    else { addToFolder(pkg, fs.get(i)[0]); refreshAll(); }
                 })
                 .show();
     }
 
     private void askFolderName(String pkg) {
-        final EditText et = new EditText(this);
-        et.setText("Папка " + (store.folders().size() + 1));
-        new AlertDialog.Builder(this)
-                .setTitle("Имя папки")
-                .setView(et)
+        final EditText in = new EditText(this);
+        in.setHint("Название папки");
+        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog)
+                .setTitle("Новая папка")
+                .setView(in)
                 .setPositiveButton("Создать", (d, w) -> {
-                    String name = et.getText().toString().trim();
-                    String cur = folderOf(pkg);
-                    if (cur != null) store.removeFromFolder(cur, pkg);
-                    store.createFolder(name.isEmpty() ? "Папка" : name, pkg);
-                    refreshAfterChange();
+                    String n = in.getText().toString().trim();
+                    if (!n.isEmpty()) { addToFolder(pkg, n); refreshAll(); }
                 })
+                .setNegativeButton("Отмена", null)
                 .show();
     }
 
-    private void moveToFolder(String pkg, String targetId) {
-        String cur = folderOf(pkg);
-        if (targetId.equals(cur)) return;
-        if (cur != null) store.removeFromFolder(cur, pkg);
-        store.addToFolder(targetId, pkg);
+    private void openFolder(String name) {
+        folderName = name;
+        show("folder");
+    }
+
+    private void buildFolder() {
+        folderB.removeAllViews();
+        TextView t = row(folderName, 32, FG);
+        t.setTypeface(Typeface.DEFAULT_BOLD);
+        folderB.addView(t);
+        folderB.addView(row("Удерживайте приложение, чтобы убрать его из папки", 13, MUTE));
+        String csv = "";
+        for (String[] f : folders()) if (f[0].equals(folderName)) csv = f[1];
+        if (csv.isEmpty()) folderB.addView(row("Папка пуста", 15, MUTE));
+        for (String pkg : csv.isEmpty() ? new String[0] : csv.split(",")) {
+            AppEntry a = findApp(pkg);
+            if (a == null) continue;
+            View v = appRow(a.label, pkg, 20, FG);
+            v.setOnClickListener(x -> launch(pkg));
+            v.setOnLongClickListener(x -> { removeFromFolder(pkg); buildFolder(); return true; });
+            folderB.addView(v);
+        }
+        folderB.addView(btn("← Назад", () -> show("home")));
+    }
+
+    private List<String[]> folders() {
+        List<String[]> r = new ArrayList<>();
+        for (String s : list("folders")) {
+            int t = s.indexOf('\t');
+            if (t > 0) r.add(new String[]{s.substring(0, t), s.substring(t + 1)});
+        }
+        return r;
+    }
+
+    private void saveFolders(List<String[]> fs) {
+        List<String> l = new ArrayList<>();
+        for (String[] f : fs) if (!f[1].isEmpty()) l.add(f[0] + "\t" + f[1]);
+        save("folders", l);
     }
 
     private String folderOf(String pkg) {
-        for (LauncherStore.Folder f : store.folders())
-            if (f.apps.contains(pkg)) return f.id;
+        for (String[] f : folders())
+            if (Arrays.asList(f[1].split(",")).contains(pkg)) return f[0];
         return null;
     }
 
-    /** Распускает папку: все приложения возвращаются на главный экран. */
-    private void dissolveFolder(String id) {
-        LauncherStore.Folder f = store.folder(id);
-        if (f != null) for (String p : new ArrayList<>(f.apps)) store.removeFromFolder(id, p);
-        store.deleteFolder(id);
-    }
-
-    private void hideDialog() {
-        final List<AppRepository.App> all = repo.apps();
-        String[] names = new String[all.size()];
-        boolean[] checked = new boolean[all.size()];
-        for (int i = 0; i < all.size(); i++) {
-            names[i] = all.get(i).label;
-            checked[i] = store.isHidden(all.get(i).pkg);
+    private void removeFromFolder(String pkg) {
+        List<String[]> fs = folders();
+        for (String[] f : fs) {
+            List<String> ps = new ArrayList<>(Arrays.asList(f[1].split(",")));
+            if (ps.remove(pkg)) f[1] = String.join(",", ps);
         }
-        new AlertDialog.Builder(this)
-                .setTitle("Скрытые приложения")
-                .setMultiChoiceItems(names, checked, (d, i, on) -> store.setHidden(all.get(i).pkg, on))
-                .setPositiveButton("Готово", (d, w) -> {
-                    refreshAfterChange();
-                    buildOptions();
-                })
-                .show();
+        saveFolders(fs);
     }
 
-    // ---------- пауза перед запуском ----------
+    private void addToFolder(String pkg, String name) {
+        removeFromFolder(pkg);
+        List<String[]> fs = folders();
+        String clean = name.replace('\t', ' ').trim();
+        boolean found = false;
+        for (String[] f : fs) {
+            if (f[0].equals(clean)) {
+                f[1] = f[1].isEmpty() ? pkg : f[1] + "," + pkg;
+                found = true;
+            }
+        }
+        if (!found) fs.add(new String[]{clean, pkg});
+        saveFolders(fs);
+    }
+
+    private void refreshAll() {
+        if (screen.equals("home")) refreshHome();
+        else if (screen.equals("drawer")) refreshDrawer();
+        else if (screen.equals("feed")) refreshFeed();
+        else if (screen.equals("folder")) buildFolder();
+        else if (screen.equals("options")) buildOptions();
+        else if (screen.equals("favs")) refreshFavs();
+    }
+
+    // ====================== пауза перед запуском ======================
 
     private void buildOverlay() {
         pauseV = vl();
@@ -658,21 +1064,21 @@ public class MainActivity extends Activity {
         TextView kicker = row("ПОДУМАЙТЕ", 12, accent);
         kicker.setGravity(Gravity.CENTER);
         kicker.setLetterSpacing(0.25f);
-        TextView name = row(nameOf(pkg), 22, 0xFFFFFFFF);
+        TextView name = row(labelOf(pkg), 22, Color.WHITE);
         name.setGravity(Gravity.CENTER);
         TextView count = row(String.valueOf(total), 96, accent);
         count.setGravity(Gravity.CENTER);
         count.setTypeface(Typeface.create("sans-serif-thin", Typeface.NORMAL));
-        final View fill = new View(this);
+        View fill = new View(this);
         fill.setBackground(shape(accent, dp(3)));
-        final View track = new View(this);
+        View track = new View(this);
         LinearLayout barRow = new LinearLayout(this);
         barRow.setBackground(shape(0x33FFFFFF, dp(3)));
         barRow.addView(fill, new LinearLayout.LayoutParams(0, dp(4), 0.001f));
         barRow.addView(track, new LinearLayout.LayoutParams(0, dp(4), 0.999f));
         LinearLayout.LayoutParams brp = new LinearLayout.LayoutParams(dp(220), dp(4));
         brp.setMargins(0, dp(10), 0, dp(30));
-        final TextView go = pill("Открыть", accent, BG, () -> {});
+        TextView go = pill("Открыть", accent, BG, () -> {});
         go.setAlpha(0.25f);
         TextView no = pill("Передумал(а)", 0x00000000, FG, () -> pauseV.setVisibility(View.GONE));
         pauseV.addView(kicker);
@@ -683,11 +1089,10 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams np = new LinearLayout.LayoutParams(-2, -2);
         np.setMargins(0, dp(14), 0, 0);
         pauseV.addView(no, np);
-
         final int[] left = {total};
         handler.postDelayed(new Runnable() {
             int tick = 0;
-            @Override public void run() {
+            public void run() {
                 if (pauseV.getVisibility() != View.VISIBLE) return;
                 tick++;
                 float f = Math.min(1f, tick / (float) (total * 10));
@@ -710,7 +1115,7 @@ public class MainActivity extends Activity {
         }, 100);
     }
 
-    // ---------- онбординг ----------
+    // ====================== знакомство при первом запуске ======================
 
     private void buildOnboarding() {
         onb = new FrameLayout(this);
@@ -729,7 +1134,7 @@ public class MainActivity extends Activity {
         String[] bodies = {
                 "Это Тихий. Он помогает меньше залипать в телефоне: только ваши приложения и ничего лишнего.",
                 "Здесь только избранное. Чтобы добавить приложение, проведите вверх и удерживайте его в списке.",
-                "↑  все приложения\n→  лента: заметки, фокус, вода, экранное время\n←  настройки\nДолгое нажатие на часы тоже открывает настройки.",
+                "↑  все приложения\n→  лента: заметки, фокус, вода, экранное время\n←  настройки\n↓  шторка уведомлений\nДвойной тап по пустому месту — блокировка экрана.",
                 "Выберите «Тихий» как главный экран в настройках телефона. Тогда он будет открываться по кнопке «Домой»."};
 
         LinearLayout top = new LinearLayout(this);
@@ -761,23 +1166,27 @@ public class MainActivity extends Activity {
         for (int i = 0; i < 4; i++) {
             View d = new View(this);
             d.setBackground(shape(i == page ? accent : 0x44808080, dp(4)));
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(i == page ? dp(22) : dp(8), dp(8));
-            lp.setMargins(dp(4), 0, dp(4), 0);
-            dots.addView(d, lp);
+            LinearLayout.LayoutParams dl = new LinearLayout.LayoutParams(i == page ? dp(22) : dp(8), dp(8));
+            dl.setMargins(dp(4), 0, dp(4), 0);
+            dots.addView(d, dl);
         }
         LinearLayout bottom = vl();
         bottom.setGravity(Gravity.CENTER_HORIZONTAL);
         bottom.setPadding(dp(32), 0, dp(32), dp(48));
         bottom.addView(dots);
-        LinearLayout.LayoutParams np = new LinearLayout.LayoutParams(-1, -2);
-        np.setMargins(0, dp(24), 0, 0);
         if (page < 3) {
-            bottom.addView(pill("Далее", accent, BG, () -> showOnboarding(obPage + 1)), np);
+            TextView next = pill("Далее", accent, BG, () -> showOnboarding(obPage + 1));
+            LinearLayout.LayoutParams np = new LinearLayout.LayoutParams(-1, -2);
+            np.setMargins(0, dp(24), 0, 0);
+            bottom.addView(next, np);
         } else {
-            bottom.addView(pill("Выбрать «Тихий»", accent, BG, () -> {
+            TextView go = pill("Выбрать «Тихий»", accent, BG, () -> {
                 finishOnboarding();
                 homeSettings();
-            }), np);
+            });
+            LinearLayout.LayoutParams np = new LinearLayout.LayoutParams(-1, -2);
+            np.setMargins(0, dp(24), 0, 0);
+            bottom.addView(go, np);
             TextView later = row("Позже", 15, MUTE);
             later.setGravity(Gravity.CENTER);
             later.setOnClickListener(v -> finishOnboarding());
@@ -798,7 +1207,7 @@ public class MainActivity extends Activity {
         onb.animate().alpha(0).setDuration(300).withEndAction(() -> onb.setVisibility(View.GONE)).start();
     }
 
-    // ---------- лента ----------
+    // ====================== лента ======================
 
     private void refreshFeed() {
         feedB.removeAllViews();
@@ -807,13 +1216,13 @@ public class MainActivity extends Activity {
         TextView title = row(up(g), 26, FG);
         title.setLetterSpacing(0.03f);
         feedB.addView(title);
-        TextView chip = row(up(ft("EEEE, d MMMM", new Date())), 11, MUTE);
-        chip.setLetterSpacing(0.15f);
-        chip.setPadding(dp(14), dp(8), dp(14), dp(8));
-        chip.setBackground(shape(CARD, dp(RAD > 12 ? 14 : 4)));
-        LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(-2, -2);
-        cp.setMargins(0, dp(8), 0, 0);
-        feedB.addView(chip, cp);
+        TextView dateLine = row(up(ft("EEEE, d MMMM", new Date())), 11, MUTE);
+        dateLine.setLetterSpacing(0.15f);
+        dateLine.setPadding(dp(14), dp(8), dp(14), dp(8));
+        dateLine.setBackground(shape(CARD, dp(RAD > 12 ? 14 : 4)));
+        LinearLayout.LayoutParams pp = new LinearLayout.LayoutParams(-2, -2);
+        pp.setMargins(0, dp(8), 0, 0);
+        feedB.addView(dateLine, pp);
 
         if (on("w_focus")) focusSection();
         if (on("w_water")) waterSection();
@@ -858,7 +1267,7 @@ public class MainActivity extends Activity {
     }
 
     private final Runnable focusTick = new Runnable() {
-        @Override public void run() {
+        public void run() {
             if (!focusRun) return;
             focusSec--;
             if (focusSec <= 0) {
@@ -885,8 +1294,8 @@ public class MainActivity extends Activity {
     }
 
     private void waterSection() {
-        final String key = "water_" + ft("yyyyMMdd", new Date());
-        final int n = prefs.getInt(key, 0);
+        String key = "water_" + ft("yyyyMMdd", new Date());
+        int n = prefs.getInt(key, 0);
         LinearLayout s = section("Вода");
         s.addView(row(n + " из 8 стаканов", 22, FG));
         LinearLayout bar = new LinearLayout(this);
@@ -900,16 +1309,18 @@ public class MainActivity extends Activity {
         bp.setMargins(0, dp(8), 0, dp(10));
         s.addView(bar, bp);
         LinearLayout r = new LinearLayout(this);
-        r.addView(pill("−", 0x00000000, FG, () -> {
+        TextView minus = pill("−", 0x00000000, FG, () -> {
             prefs.edit().putInt(key, Math.max(0, n - 1)).apply();
             refreshFeed();
-        }));
-        LinearLayout.LayoutParams pp = new LinearLayout.LayoutParams(-2, -2);
-        pp.setMargins(dp(10), 0, 0, 0);
-        r.addView(pill("+ стакан", accent, BG, () -> {
+        });
+        TextView plus = pill("+ стакан", accent, BG, () -> {
             prefs.edit().putInt(key, n + 1).apply();
             refreshFeed();
-        }), pp);
+        });
+        r.addView(minus);
+        LinearLayout.LayoutParams pp = new LinearLayout.LayoutParams(-2, -2);
+        pp.setMargins(dp(10), 0, 0, 0);
+        r.addView(plus, pp);
         s.addView(r);
     }
 
@@ -924,12 +1335,12 @@ public class MainActivity extends Activity {
 
     private void listSection(String title, String key, String hint, boolean check) {
         LinearLayout s = section(title);
-        final List<String> items = list(key);
+        List<String> items = list(key);
         for (int i = 0; i < items.size(); i++) {
             final int idx = i;
-            final String raw = items.get(i);
-            final boolean done = check && raw.startsWith("1|");
-            final String txt = check ? raw.substring(2) : raw;
+            String raw = items.get(i);
+            boolean done = check && raw.startsWith("1|");
+            String txt = check ? raw.substring(2) : raw;
             TextView t = row((check ? (done ? "●  " : "○  ") : "") + txt, 17, done ? MUTE : FG);
             if (done) t.setPaintFlags(t.getPaintFlags() | Paint.STRIKE_THRU_TEXT_FLAG);
             if (check) t.setOnClickListener(v -> {
@@ -937,15 +1348,10 @@ public class MainActivity extends Activity {
                 save(key, items);
                 refreshFeed();
             });
-            t.setOnLongClickListener(v -> {
-                items.remove(idx);
-                save(key, items);
-                refreshFeed();
-                return true;
-            });
+            t.setOnLongClickListener(v -> { items.remove(idx); save(key, items); refreshFeed(); return true; });
             s.addView(t);
         }
-        final EditText in = new EditText(this);
+        EditText in = new EditText(this);
         in.setHint(hint);
         in.setHintTextColor(MUTE);
         in.setTextColor(FG);
@@ -964,7 +1370,6 @@ public class MainActivity extends Activity {
         s.addView(add);
     }
 
-    /** Экранное время считается в фоне, в UI попадает готовый результат. */
     private void screenSection() {
         LinearLayout s = section("Экранное время");
         if (!usageOk()) {
@@ -972,44 +1377,32 @@ public class MainActivity extends Activity {
                     startActivity(new Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))));
             return;
         }
-        final TextView total = row("…", 36, FG);
-        final LinearLayout lines = vl();
-        s.addView(total);
-        s.addView(lines);
-
-        repo.background(() -> {
-            Calendar d = Calendar.getInstance();
-            d.set(Calendar.HOUR_OF_DAY, 0);
-            d.set(Calendar.MINUTE, 0);
-            d.set(Calendar.SECOND, 0);
-            d.set(Calendar.MILLISECOND, 0);
-            UsageStatsManager u = (UsageStatsManager) getSystemService(USAGE_STATS_SERVICE);
-            List<UsageStats> l = u == null ? null : u.queryUsageStats(
-                    UsageStatsManager.INTERVAL_DAILY, d.getTimeInMillis(), System.currentTimeMillis());
-            Map<String, Long> m = new HashMap<>();
-            long sum = 0;
-            if (l != null) for (UsageStats x : l) {
-                long t = x.getTotalTimeInForeground();
-                if (t <= 0 || repo.labelOf(x.getPackageName()) == null) continue;
-                Long o = m.get(x.getPackageName());
-                m.put(x.getPackageName(), (o == null ? 0L : o) + t);
-                sum += t;
-            }
-            List<Map.Entry<String, Long>> es = new ArrayList<>(m.entrySet());
-            es.sort((x, y) -> Long.compare(y.getValue(), x.getValue()));
-            final List<Map.Entry<String, Long>> top = new ArrayList<>(es.subList(0, Math.min(4, es.size())));
-            final long totalMs = sum;
-
-            repo.ui(() -> {
-                total.setText(fmtMs(totalMs));
-                lines.removeAllViews();
-                long max = top.isEmpty() ? 1L : Math.max(1L, top.get(0).getValue());
-                for (Map.Entry<String, Long> e : top) {
-                    lines.addView(row(nameOf(e.getKey()) + "   " + fmtMs(e.getValue()), 14, MUTE));
-                    lines.addView(barView(e.getValue() / (float) max));
-                }
-            });
-        });
+        Calendar d = Calendar.getInstance();
+        d.set(Calendar.HOUR_OF_DAY, 0);
+        d.set(Calendar.MINUTE, 0);
+        d.set(Calendar.SECOND, 0);
+        UsageStatsManager u = (UsageStatsManager) getSystemService(USAGE_STATS_SERVICE);
+        List<UsageStats> l = u.queryUsageStats(UsageStatsManager.INTERVAL_DAILY,
+                d.getTimeInMillis(), System.currentTimeMillis());
+        Map<String, Long> m = new HashMap<>();
+        long total = 0;
+        if (l != null) for (UsageStats x : l) {
+            long t = x.getTotalTimeInForeground();
+            if (t <= 0 || findApp(x.getPackageName()) == null) continue;
+            Long o = m.get(x.getPackageName());
+            m.put(x.getPackageName(), (o == null ? 0 : o) + t);
+            total += t;
+        }
+        s.addView(row(fmtMs(total), 36, FG));
+        List<Map.Entry<String, Long>> es = new ArrayList<>(m.entrySet());
+        Collections.sort(es, (x, y) -> Long.compare(y.getValue(), x.getValue()));
+        for (int i = 0; i < Math.min(4, es.size()); i++) {
+            Map.Entry<String, Long> e = es.get(i);
+            LinearLayout line = vl();
+            line.addView(row(labelOf(e.getKey()) + "   " + fmtMs(e.getValue()), 14, MUTE));
+            line.addView(bar(e.getValue() / (float) es.get(0).getValue()));
+            s.addView(line);
+        }
     }
 
     private boolean usageOk() {
@@ -1023,7 +1416,7 @@ public class MainActivity extends Activity {
         return m >= 60 ? (m / 60) + " ч " + String.format(Locale.US, "%02d", m % 60) + " мин" : m + " мин";
     }
 
-    // ---------- настройки (свайп влево) ----------
+    // ====================== настройки ======================
 
     private void buildOptions() {
         optB.removeAllViews();
@@ -1037,42 +1430,41 @@ public class MainActivity extends Activity {
         optB.addView(opt("Скрыть верхнюю панель", prefs.getBoolean("hide_bar", false),
                 () -> restyle("hide_bar", !prefs.getBoolean("hide_bar", false))));
 
-        int cols = prefs.getInt("grid_cols", 4);
-        for (final int c : GRID_COLS)
-            optB.addView(opt("Столбцов: " + c, c == cols, () -> restyle("grid_cols", c)));
-        int rows = prefs.getInt("grid_rows", 6);
-        for (final int r : GRID_ROWS)
-            optB.addView(opt("Строк: " + r, r == rows, () -> restyle("grid_rows", r)));
+        optSection("Сетка");
+        int cols = prefs.getInt("cols", 0);
+        for (int i = 0; i < 4; i++) {
+            final int k = i;
+            optB.addView(opt("Колонок: " + (i + 1), i == cols, () -> setInt("cols", k)));
+        }
+        int rws = prefs.getInt("rows", 2);
+        for (int i = 0; i < ROWS.length; i++) {
+            final int k = i;
+            optB.addView(opt("Строк: " + ROWS[i], i == rws, () -> setInt("rows", k)));
+        }
 
         optSection("Иконки");
+        optB.addView(opt("Показывать иконки", on("icons"), () -> toggleFlag("icons")));
         int is = prefs.getInt("icon_style", 0);
         for (int i = 0; i < ICON_STYLE.length; i++) {
             final int k = i;
-            optB.addView(opt(ICON_STYLE[i], i == is, () -> restyle("icon_style", k)));
+            optB.addView(opt(ICON_STYLE[i], i == is, () -> setInt("icon_style", k)));
         }
         int iz = prefs.getInt("icon_size", 1);
-        for (int i = 0; i < ICON_SIZE_NAMES.length; i++) {
+        String[] sizeNames = {"маленький", "средний", "большой"};
+        for (int i = 0; i < sizeNames.length; i++) {
             final int k = i;
-            optB.addView(opt("Размер: " + ICON_SIZE_NAMES[i], i == iz, () -> restyle("icon_size", k)));
+            optB.addView(opt("Размер: " + sizeNames[i], i == iz, () -> setInt("icon_size", k)));
         }
 
         optSection("Пакет иконок");
-        final String curPack = prefs.getString("icon_pack", null);
-        final LinearLayout packBox = vl();
-        optB.addView(packBox);
-        packBox.addView(opt("Стандартные", curPack == null, () -> selectPack(null)));
-        repo.background(() -> {
-            final List<IconPackManager.Pack> packs = IconPackManager.get(this).installed();
-            repo.ui(() -> {
-                for (IconPackManager.Pack p : packs) {
-                    final String pkg = p.pkg;
-                    packBox.addView(opt(p.label, pkg.equals(curPack), () -> selectPack(pkg)));
-                }
-            });
-        });
-
-        optSection("Приложения");
-        optB.addView(opt("Скрыть приложения…", false, this::hideDialog));
+        String curPack = prefs.getString("icon_pack", "");
+        optB.addView(opt("Стандартные иконки", curPack.isEmpty(), () -> setPack("")));
+        for (String p : packs) {
+            final String pp = p;
+            optB.addView(opt(pkgLabel(p), p.equals(curPack), () -> setPack(pp)));
+        }
+        if (packs.isEmpty())
+            optB.addView(row("Пакеты иконок не найдены. Установите, например, Papirus или Pixel Icons из магазина.", 13, MUTE));
 
         optSection("Анимации");
         int an = prefs.getInt("anim", 1);
@@ -1120,9 +1512,9 @@ public class MainActivity extends Activity {
                 if (c == cur) g.setStroke(dp(3), FG);
                 d.setBackground(g);
                 d.setOnClickListener(v -> restyle("accentC", c));
-                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(34), 1f);
-                lp.setMargins(dp(2), 0, dp(2), 0);
-                row.addView(d, lp);
+                LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, dp(34), 1f);
+                p.setMargins(dp(2), 0, dp(2), 0);
+                row.addView(d, p);
             }
             optB.addView(row);
         }
@@ -1141,6 +1533,15 @@ public class MainActivity extends Activity {
             optB.addView(opt(sec == 0 ? "Выключена" : sec + " сек", ps == sec, () -> setInt("pause", v)));
         }
 
+        optSection("Скрытые приложения");
+        List<String> hid = list("hidden");
+        if (hid.isEmpty()) optB.addView(row("Нет скрытых приложений", 14, MUTE));
+        for (String pkg : hid) {
+            AppEntry a = findApp(pkg);
+            String nm = a == null ? pkg : a.label;
+            optB.addView(opt("Вернуть: " + nm, false, () -> { flip(pkg, "hidden"); buildOptions(); }));
+        }
+
         optSection("Виджеты ленты");
         optB.addView(opt("Фокус-таймер", on("w_focus"), () -> toggleFlag("w_focus")));
         optB.addView(opt("Вода", on("w_water"), () -> toggleFlag("w_water")));
@@ -1150,6 +1551,8 @@ public class MainActivity extends Activity {
         optB.addView(opt("Экранное время", on("w_screen"), () -> toggleFlag("w_screen")));
 
         optSection("Система");
+        optB.addView(opt("Включить шторку и блокировку (специальные возможности)", false,
+                () -> open(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))));
         optB.addView(opt("Показать знакомство снова", false, () -> showOnboarding(0)));
         optB.addView(opt("Сделать лаунчером по умолчанию", false, this::homeSettings));
         optB.addView(opt("Не выгружать лаунчер (EMUI)", false, this::huawei));
@@ -1158,38 +1561,6 @@ public class MainActivity extends Activity {
         foot.setLetterSpacing(0.15f);
         foot.setPadding(0, dp(40), 0, 0);
         optB.addView(foot);
-    }
-
-    private void selectPack(final String pkg) {
-        prefs.edit().putString("icon_pack", pkg).apply();
-        repo.background(() -> {
-            IconPackManager.get(this).select(pkg);
-            repo.clearIcons();
-            repo.ui(() -> {
-                refreshAfterChange();
-                buildOptions();
-            });
-        });
-    }
-
-    private ColorFilter iconTint() {
-        switch (prefs.getInt("icon_style", 0)) {
-            case 1: {
-                ColorMatrix m = new ColorMatrix();
-                m.setSaturation(0);
-                return new ColorMatrixColorFilter(m);
-            }
-            case 2:
-                return new PorterDuffColorFilter(accent, PorterDuff.Mode.SRC_IN);
-            case 3:
-                return new ColorMatrixColorFilter(new ColorMatrix(new float[]{
-                        -1, 0, 0, 0, 255,
-                        0, -1, 0, 0, 255,
-                        0, 0, -1, 0, 255,
-                        0, 0, 0, 1, 0}));
-            default:
-                return null;
-        }
     }
 
     private int[] palette() {
@@ -1207,20 +1578,11 @@ public class MainActivity extends Activity {
     private void toggleFlag(String key) {
         prefs.edit().putBoolean(key, !on(key)).apply();
         if (screen.equals("options")) buildOptions();
-        if (screen.equals("feed")) refreshFeed();
     }
 
     private void setInt(String key, int v) {
         prefs.edit().putInt(key, v).apply();
         if (screen.equals("options")) buildOptions();
-    }
-
-    private void restyle(String key, Object v) {
-        SharedPreferences.Editor e = prefs.edit();
-        if (v instanceof Boolean) e.putBoolean(key, (Boolean) v);
-        else e.putInt(key, (Integer) v);
-        e.putBoolean("reopen", true).apply();
-        recreate();
     }
 
     private void optSection(String title) {
@@ -1245,6 +1607,14 @@ public class MainActivity extends Activity {
         return l;
     }
 
+    private void restyle(String key, Object v) {
+        SharedPreferences.Editor e = prefs.edit();
+        if (v instanceof Boolean) e.putBoolean(key, (Boolean) v);
+        else e.putInt(key, (Integer) v);
+        e.putBoolean("reopen", true).apply();
+        recreate();
+    }
+
     private void homeSettings() {
         try {
             startActivity(new Intent(Settings.ACTION_HOME_SETTINGS));
@@ -1265,7 +1635,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    // ---------- избранное ----------
+    // ====================== избранное ======================
 
     private void refreshFavs() {
         favB.removeAllViews();
@@ -1273,41 +1643,26 @@ public class MainActivity extends Activity {
         t.setTypeface(Typeface.DEFAULT_BOLD);
         favB.addView(t);
         favB.addView(row("Сверху вниз, как на главном экране", 13, MUTE));
-        List<String> p = new ArrayList<>(store.pinned());
+        List<String> p = list("pinned");
         if (p.isEmpty()) favB.addView(row("Пока пусто", 16, MUTE));
         for (int i = 0; i < p.size(); i++) {
             final int idx = i;
-            final String token = p.get(i);
+            String pkg = p.get(i);
+            AppEntry a = findApp(pkg);
             LinearLayout r = new LinearLayout(this);
             r.setGravity(Gravity.CENTER_VERTICAL);
-            TextView tv = row(tokenName(token), 18, FG);
+            TextView tv = row(a == null ? pkg : a.label, 18, FG);
             tv.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1f));
             r.addView(tv);
-            r.addView(mini("↑", () -> { store.movePinned(idx, idx - 1); refreshFavs(); }));
-            r.addView(mini("↓", () -> { store.movePinned(idx, idx + 1); refreshFavs(); }));
-            r.addView(mini("✕", () -> { removeToken(token); refreshAfterChange(); }));
+            r.addView(mini("↑", () -> move(idx, -1)));
+            r.addView(mini("↓", () -> move(idx, 1)));
+            r.addView(mini("✕", () -> { flip(pkg, "pinned"); refreshFavs(); }));
             favB.addView(r);
         }
         TextView add = btn("+ Добавить приложения", () -> { pickMode = true; show("drawer"); });
         add.setTextColor(accent);
         favB.addView(add);
         favB.addView(btn("← Назад", () -> show("options")));
-    }
-
-    private String tokenName(String token) {
-        if (token.startsWith(LauncherStore.FOLDER)) {
-            LauncherStore.Folder f = store.folder(token.substring(LauncherStore.FOLDER.length()));
-            return f == null ? "Папка" : f.name;
-        }
-        return nameOf(token.substring(LauncherStore.APP.length()));
-    }
-
-    private void removeToken(String token) {
-        if (token.startsWith(LauncherStore.FOLDER)) {
-            dissolveFolder(token.substring(LauncherStore.FOLDER.length()));
-        } else {
-            store.togglePinned(token.substring(LauncherStore.APP.length()));
-        }
     }
 
     private TextView mini(String s, Runnable r) {
@@ -1317,11 +1672,102 @@ public class MainActivity extends Activity {
         return t;
     }
 
-    // ---------- хелперы данных ----------
+    private void move(int i, int d) {
+        List<String> l = list("pinned");
+        int j = i + d;
+        if (j < 0 || j >= l.size()) return;
+        Collections.swap(l, i, j);
+        save("pinned", l);
+        refreshFavs();
+    }
 
-    private String nameOf(String pkg) {
-        String l = repo.labelOf(pkg);
-        return l == null ? pkg : l;
+    // ====================== часы: форматы ======================
+
+    private String ft(String pattern, Date d) {
+        Locale loc = pattern.contains("EEEE") ? Locale.forLanguageTag("ru") : Locale.US;
+        return new SimpleDateFormat(pattern, loc).format(d);
+    }
+
+    private String roman(int n) {
+        if (n == 0) return "N";
+        int[] v = {50, 40, 10, 9, 5, 4, 1};
+        String[] s = {"L", "XL", "X", "IX", "V", "IV", "I"};
+        StringBuilder b = new StringBuilder();
+        for (int i = 0; i < v.length; i++)
+            while (n >= v[i]) { n -= v[i]; b.append(s[i]); }
+        return b.toString();
+    }
+
+    private String words(int n) {
+        if (n < 20) return U[n];
+        return T[n / 10] + (n % 10 == 0 ? "" : " " + U[n % 10]);
+    }
+
+    private String up(String s) {
+        return s.toUpperCase(Locale.getDefault());
+    }
+
+    private String dot(int v, int i) {
+        return ((v >> i) & 1) == 1 ? "●" : "○";
+    }
+
+    private String bits(int h, int m) {
+        int ht = h / 10, hu = h % 10, mt = m / 10, mu = m % 10;
+        StringBuilder sb = new StringBuilder();
+        for (int i = 3; i >= 0; i--) {
+            sb.append(i < 2 ? dot(ht, i) : " ").append("   ");
+            sb.append(dot(hu, i)).append("   ");
+            sb.append(i < 3 ? dot(mt, i) : " ").append("   ");
+            sb.append(dot(mu, i));
+            if (i > 0) sb.append("\n");
+        }
+        return sb.toString();
+    }
+
+    private String bar(int v, int max, int len) {
+        int f = v * len / max;
+        StringBuilder b = new StringBuilder();
+        for (int i = 0; i < len; i++) b.append(i < f ? "█" : "░");
+        return b.toString();
+    }
+
+    // ====================== данные: приложения в фоне ======================
+
+    private void loadApps() {
+        new Thread(() -> {
+            PackageManager pm = getPackageManager();
+            Map<String, AppEntry> byPkg = new HashMap<>();
+            Intent i = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
+            for (ResolveInfo r : pm.queryIntentActivities(i, 0)) {
+                String pkg = r.activityInfo.packageName;
+                if (pkg.equals(getPackageName()) || byPkg.containsKey(pkg)) continue;
+                byPkg.put(pkg, new AppEntry(String.valueOf(r.loadLabel(pm)), pkg));
+            }
+            List<AppEntry> out = new ArrayList<>(byPkg.values());
+            Collections.sort(out, (x, y) -> x.label.compareToIgnoreCase(y.label));
+            runOnUiThread(() -> {
+                apps.clear();
+                apps.addAll(out);
+                loaded = true;
+                refreshAll();
+            });
+        }).start();
+    }
+
+    private AppEntry findApp(String pkg) {
+        for (AppEntry a : apps) if (a.pkg.equals(pkg)) return a;
+        return null;
+    }
+
+    private String labelOf(String pkg) {
+        AppEntry a = findApp(pkg);
+        return a == null ? pkg : a.label;
+    }
+
+    private static String letterOf(String s) {
+        if (s == null || s.isEmpty()) return "#";
+        char c = Character.toUpperCase(s.charAt(0));
+        return Character.isLetter(c) ? String.valueOf(c) : "#";
     }
 
     private void launch(String pkg) {
@@ -1379,65 +1825,7 @@ public class MainActivity extends Activity {
         return prefs.getBoolean(k, true);
     }
 
-    // ---------- форматы ----------
-
-    private String ft(String pattern, Date d) {
-        return new SimpleDateFormat(pattern, pattern.contains("EEEE") ? Locale.forLanguageTag("ru") : Locale.US).format(d);
-    }
-
-    private String roman(int n) {
-        if (n == 0) return "N";
-        int[] v = {50, 40, 10, 9, 5, 4, 1};
-        String[] s = {"L", "XL", "X", "IX", "V", "IV", "I"};
-        StringBuilder b = new StringBuilder();
-        for (int i = 0; i < v.length; i++)
-            while (n >= v[i]) { n -= v[i]; b.append(s[i]); }
-        return b.toString();
-    }
-
-    private String words(int n) {
-        if (n < 20) return U[n];
-        return T[n / 10] + (n % 10 == 0 ? "" : " " + U[n % 10]);
-    }
-
-    private String up(String s) {
-        return s.toUpperCase(Locale.getDefault());
-    }
-
-    private String dot(int v, int i) {
-        return ((v >> i) & 1) == 1 ? "●" : "○";
-    }
-
-    private String bits(int h, int m) {
-        int ht = h / 10, hu = h % 10, mt = m / 10, mu = m % 10;
-        StringBuilder sb = new StringBuilder();
-        for (int i = 3; i >= 0; i--) {
-            sb.append(i < 2 ? dot(ht, i) : " ").append("   ");
-            sb.append(dot(hu, i)).append("   ");
-            sb.append(i < 3 ? dot(mt, i) : " ").append("   ");
-            sb.append(dot(mu, i));
-            if (i > 0) sb.append("\n");
-        }
-        return sb.toString();
-    }
-
-    private String barText(int v, int max, int len) {
-        int f = v * len / max;
-        StringBuilder b = new StringBuilder();
-        for (int i = 0; i < len; i++) b.append(i < f ? "█" : "░");
-        return b.toString();
-    }
-
-    private int indexOf(int[] arr, int v) {
-        for (int i = 0; i < arr.length; i++) if (arr[i] == v) return i;
-        return 0;
-    }
-
-    // ---------- разметка ----------
-
-    private FrameLayout.LayoutParams fullParams() {
-        return new FrameLayout.LayoutParams(-1, -1);
-    }
+    // ====================== разметка ======================
 
     private LinearLayout col() {
         LinearLayout l = vl();
@@ -1458,7 +1846,7 @@ public class MainActivity extends Activity {
         return t;
     }
 
-    private View barView(float f) {
+    private View bar(float f) {
         LinearLayout b = new LinearLayout(this);
         b.setBackground(shape(0x33808080, dp(3)));
         View fill = new View(this);
