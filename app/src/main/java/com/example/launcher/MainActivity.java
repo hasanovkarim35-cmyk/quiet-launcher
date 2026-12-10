@@ -12,8 +12,12 @@ import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.graphics.Color;
+import android.graphics.ColorMatrix;
+import android.graphics.ColorMatrixColorFilter;
 import android.graphics.Paint;
+import android.graphics.PorterDuff;
 import android.graphics.Typeface;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Bundle;
@@ -33,6 +37,7 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -51,6 +56,12 @@ public class MainActivity extends Activity {
     private static final String[] SIZE_NAMES = {"Мелкий", "Средний", "Крупный"};
     private static final float[] SCALE = {0.85f, 1f, 1.2f};
     private static final int[] PAUSE_SEC = {0, 3, 5, 10, 15, 30};
+    private static final String[] ICON_STYLE = {"Оригинал", "Ч/Б", "Акцент", "Инверсия"};
+    private static final int[] ICON_DP = {24, 32, 40};
+    private static final String[] ANIM_NAMES = {"Нет", "Плавно", "Слайд", "Масштаб"};
+    private static final String[] SPEED_NAMES = {"Быстро", "Обычно", "Медленно"};
+    private static final int[] SPEED_MS = {120, 220, 380};
+    private static final String[] LAUNCH_NAMES = {"Нет", "Затухание", "Сжатие"};
     private static final String[] QUOTES = {
             "Мы то, что делаем постоянно. Совершенство — это привычка.",
             "Путь в тысячу ли начинается с первого шага.",
@@ -72,13 +83,13 @@ public class MainActivity extends Activity {
     private final List<String[]> apps = new ArrayList<>();
     private final Map<String, ScrollView> screens = new HashMap<>();
     private final Handler handler = new Handler(Looper.getMainLooper());
-    private FrameLayout root;
+    private FrameLayout root, onb;
     private LinearLayout homeB, pinnedB, drawerB, drawerList, indexB, feedB, optB, favB, pauseV;
     private TextView clock, date, drawerHint, focusTv, focusBtn;
     private EditText search;
     private String screen = "home";
     private boolean pickMode, focusRun;
-    private int focusSec = FOCUS_LEN;
+    private int focusSec = FOCUS_LEN, obPage;
     private float sc, x0, y0;
     private int accent, BG, CARD, FG, MUTE, RAD, STROKE, theme, lastIdx = -1;
 
@@ -121,19 +132,22 @@ public class MainActivity extends Activity {
         buildHome();
         buildDrawer();
         buildOverlay();
+        buildOnboarding();
         setContentView(root);
 
         boolean reopen = prefs.getBoolean("reopen", false);
         prefs.edit().putBoolean("reopen", false).apply();
         show(reopen ? "options" : "home");
+        if (!prefs.getBoolean("onboarded", false)) showOnboarding(0);
     }
 
     @Override
     public boolean dispatchTouchEvent(MotionEvent e) {
+        boolean busy = pauseV.getVisibility() == View.VISIBLE || onb.getVisibility() == View.VISIBLE;
         if (e.getAction() == MotionEvent.ACTION_DOWN) {
             x0 = e.getX();
             y0 = e.getY();
-        } else if (e.getAction() == MotionEvent.ACTION_UP && pauseV.getVisibility() != View.VISIBLE) {
+        } else if (e.getAction() == MotionEvent.ACTION_UP && !busy) {
             float dx = e.getX() - x0, dy = e.getY() - y0, t = dp(90);
             boolean notIndex = x0 < getResources().getDisplayMetrics().widthPixels - dp(50);
             if (Math.abs(dx) > Math.abs(dy)) {
@@ -163,12 +177,16 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        root.setAlpha(1f);
+        root.setScaleX(1f);
+        root.setScaleY(1f);
         if (screen.equals("home")) refreshHome();
     }
 
     @Override
     public void onBackPressed() {
-        if (pauseV.getVisibility() == View.VISIBLE) pauseV.setVisibility(View.GONE);
+        if (onb.getVisibility() == View.VISIBLE) finishOnboarding();
+        else if (pauseV.getVisibility() == View.VISIBLE) pauseV.setVisibility(View.GONE);
         else if (screen.equals("drawer") && pickMode) { pickMode = false; show("favs"); }
         else if (screen.equals("favs")) show("options");
         else if (!screen.equals("home")) show("home");
@@ -190,10 +208,39 @@ public class MainActivity extends Activity {
         if (n.equals("feed")) refreshFeed();
         if (n.equals("favs")) refreshFavs();
         if (n.equals("options")) buildOptions();
-        ScrollView cur = screens.get(n);
-        cur.setAlpha(0);
-        cur.setTranslationY(dp(14));
-        cur.animate().alpha(1).translationY(0).setDuration(200).start();
+        animateScreen(screens.get(n), n);
+    }
+
+    // ---------- анимация переходов (настраивается) ----------
+    private long speed() {
+        return SPEED_MS[prefs.getInt("anim_speed", 1)];
+    }
+
+    private void animateScreen(ScrollView cur, String n) {
+        int anim = prefs.getInt("anim", 1);
+        long dur = speed();
+        cur.setAlpha(1f);
+        cur.setTranslationX(0);
+        cur.setTranslationY(0);
+        cur.setScaleX(1f);
+        cur.setScaleY(1f);
+        if (anim == 0) return;
+        float w = getResources().getDisplayMetrics().widthPixels;
+        if (anim == 1) {
+            cur.setAlpha(0);
+        } else if (anim == 2) {
+            if (n.equals("feed")) cur.setTranslationX(-w * 0.25f);
+            else if (n.equals("options")) cur.setTranslationX(w * 0.25f);
+            else if (n.equals("drawer")) cur.setTranslationY(dp(80));
+            else cur.setTranslationX(0);
+            cur.setAlpha(0);
+        } else {
+            cur.setScaleX(0.92f);
+            cur.setScaleY(0.92f);
+            cur.setAlpha(0);
+        }
+        cur.animate().alpha(1f).translationX(0).translationY(0).scaleX(1f).scaleY(1f)
+                .setDuration(dur).start();
     }
 
     // ---------- главный экран ----------
@@ -266,16 +313,65 @@ public class MainActivity extends Activity {
 
         pinnedB.removeAllViews();
         List<String> p = list("pinned");
-        if (p.isEmpty()) pinnedB.addView(row("Проведите вверх, чтобы выбрать приложения", 14, MUTE));
+        if (p.isEmpty()) pinnedB.addView(row("Проведите вверх и удерживайте приложение, чтобы добавить его сюда", 14, MUTE));
         for (String pkg : p) {
             String label = labelOf(pkg);
             if (label == null) continue;
-            TextView t = row(label, 26, FG);
-            t.setPadding(0, dp(9), 0, dp(9));
-            t.setOnClickListener(v -> launch(pkg));
-            t.setOnLongClickListener(v -> { menu(pkg); return true; });
-            pinnedB.addView(t);
+            View v = appRow(label, pkg, 26, FG);
+            v.setOnClickListener(x -> launch(pkg));
+            v.setOnLongClickListener(x -> { menu(pkg); return true; });
+            pinnedB.addView(v);
         }
+    }
+
+    // ---------- иконки (настраиваются) ----------
+    private Drawable styledIcon(String pkg) {
+        try {
+            Drawable d = getPackageManager().getApplicationIcon(pkg).mutate();
+            int st = prefs.getInt("icon_style", 0);
+            if (st == 1) {
+                ColorMatrix m = new ColorMatrix();
+                m.setSaturation(0);
+                d.setColorFilter(new ColorMatrixColorFilter(m));
+            } else if (st == 2) {
+                d.setColorFilter(accent, PorterDuff.Mode.SRC_IN);
+            } else if (st == 3) {
+                ColorMatrix m = new ColorMatrix(new float[]{
+                        -1, 0, 0, 0, 255,
+                        0, -1, 0, 0, 255,
+                        0, 0, -1, 0, 255,
+                        0, 0, 0, 1, 0});
+                d.setColorFilter(new ColorMatrixColorFilter(m));
+            }
+            return d;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private View appRow(String label, String pkg, int sp, int color) {
+        TextView t = row(label, sp, color);
+        if (!on("icons")) {
+            t.setPadding(0, dp(9), 0, dp(9));
+            return t;
+        }
+        Drawable d = styledIcon(pkg);
+        if (d == null) {
+            t.setPadding(0, dp(9), 0, dp(9));
+            return t;
+        }
+        LinearLayout l = new LinearLayout(this);
+        l.setGravity(Gravity.CENTER_VERTICAL);
+        l.setPadding(0, dp(7), 0, dp(7));
+        ImageView iv = new ImageView(this);
+        iv.setImageDrawable(d);
+        int s = dp(ICON_DP[prefs.getInt("icon_size", 1)]);
+        l.addView(iv, new LinearLayout.LayoutParams(s, s));
+        t.setPadding(0, 0, 0, 0);
+        LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(0, -2, 1f);
+        tp.setMargins(dp(14), 0, 0, 0);
+        l.addView(t, tp);
+        return l;
     }
 
     // ---------- все приложения (свайп вверх) ----------
@@ -349,9 +445,8 @@ public class MainActivity extends Activity {
                 s.setTag(hd);
                 indexB.addView(s, new LinearLayout.LayoutParams(dp(20), dp(ITEM)));
             }
-            TextView t = row(a[0] + (slow.contains(a[1]) ? "  ◦" : ""), 20, FG);
-            t.setPadding(0, dp(9), 0, dp(9));
-            t.setOnClickListener(v -> {
+            View v = appRow(a[0] + (slow.contains(a[1]) ? "  ◦" : ""), a[1], 20, FG);
+            v.setOnClickListener(x -> {
                 if (pickMode) {
                     flip(a[1], "pinned");
                     fillDrawer(search.getText().toString());
@@ -359,8 +454,8 @@ public class MainActivity extends Activity {
                     launch(a[1]);
                 }
             });
-            t.setOnLongClickListener(v -> { menu(a[1]); return true; });
-            drawerList.addView(t);
+            v.setOnLongClickListener(x -> { menu(a[1]); return true; });
+            drawerList.addView(v);
         }
         FrameLayout.LayoutParams p = new FrameLayout.LayoutParams(dp(20), dp(ITEM) * indexB.getChildCount(),
                 Gravity.END | Gravity.CENTER_VERTICAL);
@@ -391,7 +486,7 @@ public class MainActivity extends Activity {
                 }).show();
     }
 
-    // ---------- пауза перед запуском (настраиваемая) ----------
+    // ---------- пауза перед запуском ----------
     private void buildOverlay() {
         pauseV = vl();
         pauseV.setGravity(Gravity.CENTER);
@@ -414,23 +509,18 @@ public class MainActivity extends Activity {
         TextView count = row(String.valueOf(total), 96, accent);
         count.setGravity(Gravity.CENTER);
         count.setTypeface(Typeface.create("sans-serif-thin", Typeface.NORMAL));
-        View track = new View(this);
-        track.setBackground(shape(0x33FFFFFF, dp(3)));
-        LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(dp(220), dp(4));
-        tp.setMargins(0, dp(10), 0, dp(30));
         View fill = new View(this);
         fill.setBackground(shape(accent, dp(3)));
-        LinearLayout bar = vl();
+        View track = new View(this);
         LinearLayout barRow = new LinearLayout(this);
+        barRow.setBackground(shape(0x33FFFFFF, dp(3)));
         barRow.addView(fill, new LinearLayout.LayoutParams(0, dp(4), 0.001f));
         barRow.addView(track, new LinearLayout.LayoutParams(0, dp(4), 0.999f));
-        barRow.setBackground(shape(0x33FFFFFF, dp(3)));
         LinearLayout.LayoutParams brp = new LinearLayout.LayoutParams(dp(220), dp(4));
         brp.setMargins(0, dp(10), 0, dp(30));
         TextView go = pill("Открыть", accent, BG, () -> {});
         go.setAlpha(0.25f);
         TextView no = pill("Передумал(а)", 0x00000000, FG, () -> pauseV.setVisibility(View.GONE));
-        no.setBackground(shape2(0x00000000, dp(30), FG));
         pauseV.addView(kicker);
         pauseV.addView(name);
         pauseV.addView(count);
@@ -440,14 +530,12 @@ public class MainActivity extends Activity {
         np.setMargins(0, dp(14), 0, 0);
         pauseV.addView(no, np);
         final int[] left = {total};
-        final int[] steps = {total * 10};
         handler.postDelayed(new Runnable() {
             int tick = 0;
             public void run() {
                 if (pauseV.getVisibility() != View.VISIBLE) return;
                 tick++;
                 float f = Math.min(1f, tick / (float) (total * 10));
-                fill.getLayoutParams();
                 ((LinearLayout.LayoutParams) fill.getLayoutParams()).weight = Math.max(0.001f, f);
                 ((LinearLayout.LayoutParams) track.getLayoutParams()).weight = Math.max(0.001f, 1 - f);
                 fill.requestLayout();
@@ -465,6 +553,100 @@ public class MainActivity extends Activity {
                 }
             }
         }, 100);
+    }
+
+    // ---------- онбординг: знакомство при первом запуске ----------
+    private void buildOnboarding() {
+        onb = new FrameLayout(this);
+        onb.setBackgroundColor(BG);
+        onb.setClickable(true);
+        onb.setVisibility(View.GONE);
+        root.addView(onb, new FrameLayout.LayoutParams(-1, -1));
+    }
+
+    private void showOnboarding(int page) {
+        obPage = page;
+        onb.removeAllViews();
+        onb.setAlpha(1f);
+        onb.setVisibility(View.VISIBLE);
+        String[] titles = {"Привет!", "Главный экран", "Жесты", "Сделайте лаунчером"};
+        String[] bodies = {
+                "Это Тихий. Он помогает меньше залипать в телефоне: только ваши приложения и ничего лишнего.",
+                "Здесь только избранное. Чтобы добавить приложение, проведите вверх и удерживайте его в списке.",
+                "↑  все приложения\n→  лента: заметки, фокус, вода, экранное время\n←  настройки\nДолгое нажатие на часы тоже открывает настройки.",
+                "Выберите «Тихий» как главный экран в настройках телефона. Тогда он будет открываться по кнопке «Домой»."};
+
+        LinearLayout top = new LinearLayout(this);
+        top.setGravity(Gravity.END);
+        top.setPadding(dp(20), dp(48), dp(20), 0);
+        TextView skip = row(page < 3 ? "Пропустить" : "", 14, MUTE);
+        skip.setOnClickListener(v -> finishOnboarding());
+        top.addView(skip);
+        FrameLayout.LayoutParams tp = new FrameLayout.LayoutParams(-1, -2, Gravity.TOP);
+        onb.addView(top, tp);
+
+        LinearLayout box = vl();
+        box.setPadding(dp(32), dp(40), dp(32), dp(40));
+        box.setGravity(Gravity.CENTER_VERTICAL);
+        TextView title = row("", 36, FG);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        TextView body = row(bodies[page], 18, MUTE);
+        body.setLineSpacing(0, 1.25f);
+        box.addView(title);
+        box.addView(body);
+        if (page == 0) typeText(title, titles[0], 0);
+        else title.setText(titles[page]);
+        onb.addView(box, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
+        box.setAlpha(0);
+        box.setTranslationY(dp(30));
+        box.animate().alpha(1).translationY(0).setStartDelay(page == 0 ? 900 : 0).setDuration(500).start();
+
+        LinearLayout dots = new LinearLayout(this);
+        dots.setGravity(Gravity.CENTER);
+        for (int i = 0; i < 4; i++) {
+            View d = new View(this);
+            GradientDrawable g = shape(i == page ? accent : 0x44808080, dp(4));
+            d.setBackground(g);
+            LinearLayout.LayoutParams dp = new LinearLayout.LayoutParams(i == page ? dp(22) : dp(8), dp(8));
+            dp.setMargins(dp(4), 0, dp(4), 0);
+            dots.addView(d, dp);
+        }
+        FrameLayout.LayoutParams bp = new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM);
+        LinearLayout bottom = vl();
+        bottom.setGravity(Gravity.CENTER_HORIZONTAL);
+        bottom.setPadding(dp(32), 0, dp(32), dp(48));
+        bottom.addView(dots);
+        if (page < 3) {
+            TextView next = pill("Далее", accent, BG, () -> showOnboarding(obPage + 1));
+            LinearLayout.LayoutParams np = new LinearLayout.LayoutParams(-1, -2);
+            np.setMargins(0, dp(24), 0, 0);
+            bottom.addView(next, np);
+        } else {
+            TextView go = pill("Выбрать «Тихий»", accent, BG, () -> {
+                finishOnboarding();
+                homeSettings();
+            });
+            LinearLayout.LayoutParams np = new LinearLayout.LayoutParams(-1, -2);
+            np.setMargins(0, dp(24), 0, 0);
+            bottom.addView(go, np);
+            TextView later = row("Позже", 15, MUTE);
+            later.setGravity(Gravity.CENTER);
+            later.setOnClickListener(v -> finishOnboarding());
+            bottom.addView(later);
+        }
+        onb.addView(bottom, bp);
+    }
+
+    private void typeText(final TextView tv, final String s, final int i) {
+        if (obPage != 0 || onb.getVisibility() != View.VISIBLE) return;
+        if (i > s.length()) return;
+        tv.setText(s.substring(0, i));
+        handler.postDelayed(() -> typeText(tv, s, i + 1), 90);
+    }
+
+    private void finishOnboarding() {
+        prefs.edit().putBoolean("onboarded", true).apply();
+        onb.animate().alpha(0).setDuration(300).withEndAction(() -> onb.setVisibility(View.GONE)).start();
     }
 
     // ---------- лента ----------
@@ -557,8 +739,6 @@ public class MainActivity extends Activity {
         int n = prefs.getInt(key, 0);
         LinearLayout s = section("Вода");
         s.addView(row(n + " из 8 стаканов", 22, FG));
-        View track = new View(this);
-        track.setBackground(shape(0x33808080, dp(3)));
         LinearLayout bar = new LinearLayout(this);
         bar.setBackground(shape(0x33808080, dp(3)));
         View fill = new View(this);
@@ -682,12 +862,44 @@ public class MainActivity extends Activity {
         optB.removeAllViews();
         TextView t = row("Настройки", 38, FG);
         t.setTypeface(Typeface.DEFAULT_BOLD);
+        t.setLetterSpacing(-0.01f);
         optB.addView(t);
 
         optSection("Главный экран");
         optB.addView(opt("Избранное и порядок", false, () -> show("favs")));
         optB.addView(opt("Скрыть верхнюю панель", prefs.getBoolean("hide_bar", false),
                 () -> restyle("hide_bar", !prefs.getBoolean("hide_bar", false))));
+
+        optSection("Иконки");
+        optB.addView(opt("Показывать иконки", on("icons"), () -> toggleFlag("icons")));
+        int is = prefs.getInt("icon_style", 0);
+        for (int i = 0; i < ICON_STYLE.length; i++) {
+            final int k = i;
+            optB.addView(opt(ICON_STYLE[i], i == is, () -> setInt("icon_style", k)));
+        }
+        int iz = prefs.getInt("icon_size", 1);
+        for (int i = 0; i < 3; i++) {
+            final int k = i;
+            optB.addView(opt("Размер: " + new String[]{"маленький", "средний", "большой"}[i], i == iz,
+                    () -> setInt("icon_size", k)));
+        }
+
+        optSection("Анимации");
+        int an = prefs.getInt("anim", 1);
+        for (int i = 0; i < ANIM_NAMES.length; i++) {
+            final int k = i;
+            optB.addView(opt("Переходы: " + ANIM_NAMES[i], i == an, () -> setInt("anim", k)));
+        }
+        int sp = prefs.getInt("anim_speed", 1);
+        for (int i = 0; i < SPEED_NAMES.length; i++) {
+            final int k = i;
+            optB.addView(opt("Скорость: " + SPEED_NAMES[i], i == sp, () -> setInt("anim_speed", k)));
+        }
+        int la = prefs.getInt("launch_anim", 1);
+        for (int i = 0; i < LAUNCH_NAMES.length; i++) {
+            final int k = i;
+            optB.addView(opt("Открытие приложения: " + LAUNCH_NAMES[i], i == la, () -> setInt("launch_anim", k)));
+        }
 
         optSection("Часы");
         int ck = prefs.getInt("clock", 0);
@@ -736,22 +948,23 @@ public class MainActivity extends Activity {
         int ps = prefs.getInt("pause", 5);
         for (int sec : PAUSE_SEC) {
             final int v = sec;
-            optB.addView(opt(sec == 0 ? "Выключена" : sec + " сек", ps == sec, () -> restyle("pause", v)));
+            optB.addView(opt(sec == 0 ? "Выключена" : sec + " сек", ps == sec, () -> setInt("pause", v)));
         }
 
         optSection("Виджеты ленты");
-        optB.addView(opt("Фокус-таймер", on("w_focus"), () -> toggleWidget("w_focus")));
-        optB.addView(opt("Вода", on("w_water"), () -> toggleWidget("w_water")));
-        optB.addView(opt("Цитата дня", on("w_quote"), () -> toggleWidget("w_quote")));
-        optB.addView(opt("Задачи", on("w_tasks"), () -> toggleWidget("w_tasks")));
-        optB.addView(opt("Заметки", on("w_notes"), () -> toggleWidget("w_notes")));
-        optB.addView(opt("Экранное время", on("w_screen"), () -> toggleWidget("w_screen")));
+        optB.addView(opt("Фокус-таймер", on("w_focus"), () -> toggleFlag("w_focus")));
+        optB.addView(opt("Вода", on("w_water"), () -> toggleFlag("w_water")));
+        optB.addView(opt("Цитата дня", on("w_quote"), () -> toggleFlag("w_quote")));
+        optB.addView(opt("Задачи", on("w_tasks"), () -> toggleFlag("w_tasks")));
+        optB.addView(opt("Заметки", on("w_notes"), () -> toggleFlag("w_notes")));
+        optB.addView(opt("Экранное время", on("w_screen"), () -> toggleFlag("w_screen")));
 
         optSection("Система");
+        optB.addView(opt("Показать знакомство снова", false, () -> showOnboarding(0)));
         optB.addView(opt("Сделать лаунчером по умолчанию", false, this::homeSettings));
         optB.addView(opt("Не выгружать лаунчер (EMUI)", false, this::huawei));
 
-        TextView foot = row("ТИХИЙ  ·  v5", 11, MUTE);
+        TextView foot = row("ТИХИЙ  ·  v6", 11, MUTE);
         foot.setLetterSpacing(0.15f);
         foot.setPadding(0, dp(40), 0, 0);
         optB.addView(foot);
@@ -769,9 +982,14 @@ public class MainActivity extends Activity {
         return p;
     }
 
-    private void toggleWidget(String key) {
+    private void toggleFlag(String key) {
         prefs.edit().putBoolean(key, !on(key)).apply();
-        buildOptions();
+        if (screen.equals("options")) buildOptions();
+    }
+
+    private void setInt(String key, int v) {
+        prefs.edit().putInt(key, v).apply();
+        if (screen.equals("options")) buildOptions();
     }
 
     private void optSection(String title) {
@@ -934,19 +1152,35 @@ public class MainActivity extends Activity {
     }
 
     private void launch(String pkg) {
-        if (prefs.getInt("pause", 5) > 0 && list("slow").contains(pkg)) showPause(pkg);
-        else start(pkg);
+        if (prefs.getInt("pause", 5) > 0 && list("slow").contains(pkg)) {
+            showPause(pkg);
+            return;
+        }
+        int la = prefs.getInt("launch_anim", 1);
+        if (la == 0) {
+            start(pkg);
+            return;
+        }
+        root.animate()
+                .alpha(0f)
+                .scaleX(la == 2 ? 0.92f : 1f)
+                .scaleY(la == 2 ? 0.92f : 1f)
+                .setDuration(speed())
+                .withEndAction(() -> start(pkg))
+                .start();
     }
 
     private void start(String pkg) {
         Intent i = getPackageManager().getLaunchIntentForPackage(pkg);
         if (i != null) open(i);
+        else root.setAlpha(1f);
     }
 
     private void open(Intent i) {
         try {
             startActivity(i);
         } catch (Exception e) {
+            root.setAlpha(1f);
             Toast.makeText(this, "Не удалось открыть", Toast.LENGTH_SHORT).show();
         }
     }
@@ -971,6 +1205,9 @@ public class MainActivity extends Activity {
     private boolean on(String k) {
         return prefs.getBoolean(k, true);
     }
+
+    // ---------- лента: виджеты ----------
+    private void screenSectionPlaceholder() {}
 
     // ---------- разметка ----------
     private LinearLayout col() {
@@ -1050,6 +1287,14 @@ public class MainActivity extends Activity {
         g.setCornerRadius(radius);
         if (stroke != 0) g.setStroke(dp(1), stroke);
         return g;
+    }
+
+    private LinearLayout card(LinearLayout parent) {
+        LinearLayout c = vl();
+        c.setBackground(shape(CARD, dp(RAD)));
+        c.setPadding(dp(18), dp(14), dp(18), dp(16));
+        parent.addView(c);
+        return c;
     }
 
     private int dp(int v) {
